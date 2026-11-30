@@ -123,6 +123,8 @@ Client-root overrides must be normalised absolute paths, without dot, parent or 
 
 Filesystem registration is not proof that a client loaded the policy; confirm policy loading in a fresh session per the [approved runtime matrix](docs/designs/005_shared_governance_and_commit_provenance.md#fresh-client-acceptance). Default-home Antigravity, `omp`-via-Paseo, and VS Code Copilot are verified (issues `#19` and `#34`, closed); relocated client combinations remain installer-test-only unless separately runtime-verified. Issue `#23` closed after auditing `~/.gemini/config` with nothing to migrate; personal client files remain unmanaged.
 
+In the GitHub Copilot app, the user has confirmed that Artifice skills can be invoked and agents discovered in another project. The app session exposes instruction text, but source-level inclusion of `~/.copilot/copilot-instructions.md` remains unverified because native file-level diagnostics were not available. The installer's `--check` verifies registration, not runtime inclusion.
+
 ## External Prerequisites (Upstream EGM)
 
 Specification workflows (`/egm-brainstorm`, `/egm-draft`, `/egm-review`, `/egm-review-loop`) come from the upstream [google/elephant-goldfish-model](https://github.com/google/elephant-goldfish-model) plugin, not from this repository; Artifice no longer ships an internal EGM skill or validator.
