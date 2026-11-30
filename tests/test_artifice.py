@@ -258,7 +258,7 @@ class OmpInstallerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.home = Path(self.tmp.name) / "home dir"
+        self.home = Path(self.tmp.name).resolve() / "home dir"
         self.home.mkdir()
 
     def run_installer(self, *args, home=None, agent_dir=None, profile=None, extra_env=None):
