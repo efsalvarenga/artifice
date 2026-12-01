@@ -826,6 +826,10 @@ class BashSyntaxRecursiveTests(unittest.TestCase):
                 errors = lint.check_bash_syntax(str(root))
             self.assertEqual(errors, 1)
 
+
+class PythonCompatibilityTests(unittest.TestCase):
+    """Tests ensuring Python 3.8+ syntax and eager-annotation compatibility."""
+
     @staticmethod
     def _python_38_compat_errors(source: str, filename: str) -> list:
         """Return Python 3.8 compatibility errors for syntax and eager type hints."""
@@ -906,8 +910,6 @@ class BashSyntaxRecursiveTests(unittest.TestCase):
                     )
                 )
         self.assertEqual(failures, [])
-
-
 
 
 if __name__ == "__main__":

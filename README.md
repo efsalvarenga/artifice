@@ -173,7 +173,7 @@ Thin adapters in `integrations/copilot/agents/` configure Copilot tool permissio
 
 Copilot's symlink paths are discovery addresses, not resource bases. Resolve linked resources from each canonical `ARTIFICE_ROOT/skills/<skill>/` directory before normalising `..` segments. For example, the review persona belongs under `ARTIFICE_ROOT/agents/code-reviewer/agent.md`, not Copilot's adapter directory; shared scripts likewise belong under `ARTIFICE_ROOT/scripts/`. Links inside a nested reference document use that document's canonical parent directory.
 
-In the GitHub Copilot app (default `$HOME/.copilot`, distinct from Design 005's `Copilot CLI` and `VS Code Copilot` runtime-matrix rows), Artifice skill invocation and agent discovery have been observed in a separate project. Although the session exposes instruction text, that text can come from other instruction sources; without native file-level diagnostics, policy loading from `~/.copilot/copilot-instructions.md` remains unverified (`bash scripts/install_copilot.sh --check` verifies symlink registration only).
+In the GitHub Copilot app (default `$HOME/.copilot`, version unrecorded, distinct from [Design 005's runtime matrix](docs/designs/005_shared_governance_and_commit_provenance.md#fresh-client-acceptance) rows for `Copilot CLI` and `VS Code Copilot`), Artifice skill invocation and agent discovery have been observed in a consuming repository. Although the session exposes instruction text, that text can come from other instruction sources; without native file-level diagnostics, policy loading from `~/.copilot/copilot-instructions.md` remains unverified (`bash scripts/install_copilot.sh --check` verifies symlink registration only).
 
 ## Integration with omp (oh-my-pi / Paseo)
 
