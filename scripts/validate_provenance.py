@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Validate explicit commit-message provenance without changing Git or messages."""
 
+from __future__ import annotations
+
 import argparse
 import os
 from pathlib import Path
