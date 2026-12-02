@@ -181,8 +181,9 @@ Following [Design 010](./010_github_app_bot_identity.md), branch implementation 
 
 Precondition and TDD commit ordering: cut branch `issue/66-evaluate-and-remove-privacy-on-device-re` from `main` (which already includes https://github.com/efsalvarenga/artifice/pull/69 and https://github.com/efsalvarenga/artifice/pull/72). Item `1` is delivered in specification PR https://github.com/efsalvarenga/artifice/pull/74. Execute the implementation PR in two TDD commits:
 
-* **Commit 1 (Red tests & path-check prerequisite):** Completes Items `16` and `17` (`tests/test_mistral_modalities.py` fails against still-present `policy_blocks_hosted` while `scripts/lint.py` and `tests/test_artifice.py` pass with placeholder-aware home-path checking ahead of Item `2`).
-* **Commit 2 (Green implementation & documentation):** Completes Items `2`–`15`, restoring `./scripts/lint.sh` (`lint.py` + `unittest`) to exit `0`.
+**Commit 1 (Red tests & path-check prerequisite):** Completes Items `16` and `17` (`tests/test_mistral_modalities.py` fails against still-present `policy_blocks_hosted` while `scripts/lint.py` and `tests/test_artifice.py` pass with placeholder-aware home-path checking ahead of Item `2`).
+
+**Commit 2 (Green implementation & documentation):** Completes Items `2`–`15`, restoring `./scripts/lint.sh` (`lint.py` + `unittest`) to exit `0`.
 
 ### Target Files to Create/Modify
 
