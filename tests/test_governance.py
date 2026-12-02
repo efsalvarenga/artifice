@@ -313,7 +313,7 @@ class GlobalPolicyTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()
         self.policy = self.root / "canonical.md"
         self.policy.write_text("# Shared rules\n\nFixture.\n", encoding="utf-8")
 
