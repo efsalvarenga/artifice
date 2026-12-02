@@ -113,7 +113,7 @@ History modes require an explicit repository and validate every selected commit,
 
 Record an unavailable model identifier as the literal `unavailable`, with the actual agent role and known, legitimate co-authorship. Never invent contributor identities. The validator enforces the [approved structural contract](docs/designs/005_shared_governance_and_commit_provenance.md#provenance-trailer-contract), not whether a contributor actually participated. Git's native trailer parser runs with isolated configuration and in-memory message input; no temporary message or configuration files are written.
 
-Installers require Bash and Python 3; provenance validation also requires Git. Symlink creation uses Python's atomic create-if-absent primitive so a destination appearing after preflight cannot be overwritten or treated as a directory to write into.
+Installers require Bash and Python 3.8+; provenance validation also requires Git. Symlink creation uses Python's atomic create-if-absent primitive so a destination appearing after preflight cannot be overwritten or treated as a directory to write into.
 
 ### Safe Migration & Runtime Acceptance
 
@@ -121,7 +121,7 @@ Existing instruction files, byte-identical copies, directories and mismatched or
 
 Client-root overrides must be normalised absolute paths, without dot, parent or doubled-slash components, and cannot point inside the checkout or resource anchor. Known non-writable parents block new registrations before writes; already-correct readable registrations can be checked without write permission. Policy-symlink Markdown links are checked from the physical policy directory.
 
-Filesystem registration is not proof that a client loaded the policy; confirm policy loading in a fresh session per the [approved runtime matrix](docs/designs/005_shared_governance_and_commit_provenance.md#fresh-client-acceptance). Default-home Antigravity, `omp`-via-Paseo, and VS Code Copilot are verified (issues `#19` and `#34`, closed); relocated client combinations remain installer-test-only unless separately runtime-verified. Issue `#23` closed after auditing `~/.gemini/config` with nothing to migrate; personal client files remain unmanaged.
+Filesystem registration is not proof that a client loaded the policy; confirm policy loading in a fresh session per the [approved runtime matrix](docs/designs/005_shared_governance_and_commit_provenance.md#fresh-client-acceptance). Default-home Antigravity, `omp`-via-Paseo, and VS Code Copilot are verified (issues `#19` and `#34`, closed); default-home GitHub Copilot app support is only partially observed (see [Integration with Copilot](#integration-with-copilot)); relocated client combinations remain installer-test-only unless separately runtime-verified. Issue `#23` closed after auditing `~/.gemini/config` with nothing to migrate; personal client files remain unmanaged.
 
 ## External Prerequisites (Upstream EGM)
 
@@ -172,6 +172,8 @@ ${COPILOT_HOME:-$HOME/.copilot}/copilot-instructions.md -> $HOME/.local/share/ar
 Thin adapters in `integrations/copilot/agents/` configure Copilot tool permissions and load the canonical `agents/<role>/agent.md` body without duplicating prompts. Use unindented, single-line string values for `name` and non-empty `description`, and an inline `tools` list. Quote YAML indicators, colon-space text such as `"Review: code"`, and null or boolean literals. Start a fresh Copilot chat or reload the window after installation if discovery is stale.
 
 Copilot's symlink paths are discovery addresses, not resource bases. Resolve linked resources from each canonical `ARTIFICE_ROOT/skills/<skill>/` directory before normalising `..` segments. For example, the review persona belongs under `ARTIFICE_ROOT/agents/code-reviewer/agent.md`, not Copilot's adapter directory; shared scripts likewise belong under `ARTIFICE_ROOT/scripts/`. Links inside a nested reference document use that document's canonical parent directory.
+
+In the GitHub Copilot app (default `$HOME/.copilot`, version unrecorded, distinct from [Design 005's runtime matrix](docs/designs/005_shared_governance_and_commit_provenance.md#fresh-client-acceptance) rows for `Copilot CLI` and `VS Code Copilot`), Artifice skill invocation and agent discovery have been observed in a consuming repository. Although the session exposes instruction text, that text can come from other instruction sources; without native file-level diagnostics, policy loading from `~/.copilot/copilot-instructions.md` remains unverified (`bash scripts/install_copilot.sh --check` verifies symlink registration only).
 
 ## Integration with omp (oh-my-pi / Paseo)
 

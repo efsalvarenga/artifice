@@ -4,6 +4,8 @@
 Part of the Artifice harness for Mistral AI specialised modalities.
 """
 
+from __future__ import annotations
+
 import argparse
 import base64
 import json
@@ -50,7 +52,7 @@ def get_api_key() -> str:
 def process_document(
     source_path_or_url: str,
     model: str = "mistral-ocr-latest",
-    api_key: str = None,
+    api_key: str | None = None,
     include_images: bool = False,
 ) -> dict:
     """Send document to Mistral OCR endpoint."""

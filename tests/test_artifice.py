@@ -1,5 +1,6 @@
 """Unit and black-box contract tests for Artifice scripts, adapters, and installer."""
 
+import ast
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 import io
@@ -74,7 +75,9 @@ class InstallerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.home = Path(self.tmp.name) / "home dir"
+        # Resolve symlinks (e.g. macOS /var -> /private/var) to match installer pwd -P output.
+        self.root = Path(self.tmp.name).resolve()
+        self.home = self.root / "home dir"
         self.home.mkdir()
 
     def run_installer(self, *args, home=None, copilot_home=None, extra_env=None):
@@ -84,7 +87,7 @@ class InstallerTests(unittest.TestCase):
         env.update(extra_env or {})
         return subprocess.run(
             ["bash", str(INSTALLER), *args],
-            cwd=self.tmp.name, env=env, text=True, capture_output=True,
+            cwd=str(self.root), env=env, text=True, capture_output=True,
         )
 
     def test_cli_help_and_invalid_args(self):
@@ -137,7 +140,7 @@ class InstallerTests(unittest.TestCase):
                     self.assertTrue(resource.is_file(), f"{registered.name}: {target}")
 
     def test_unresolvable_parent_fails_before_mutation(self):
-        root = Path(self.tmp.name).resolve()
+        root = self.root
         denied = root / "denied parent"
         denied.mkdir()
         requested = denied / root.relative_to("/") / "misregistered copilot"
@@ -181,12 +184,12 @@ class InstallerTests(unittest.TestCase):
         self.assertTrue(marker.is_file())
         self.assertFalse((self.home / ".local/share/artifice").exists())
 
-        bad_home = Path(self.tmp.name) / "bad_home"
+        bad_home = self.root / "bad_home"
         bad_home.mkdir()
         (bad_home / ".copilot").write_text("file not dir\n", encoding="utf-8")
         self.assertEqual(self.run_installer(home=bad_home).returncode, 1)
 
-        broken_home = Path(self.tmp.name) / "broken_home"
+        broken_home = self.root / "broken_home"
         (broken_home / ".copilot").mkdir(parents=True)
         (broken_home / ".copilot/skills").symlink_to("/nonexistent/artifice/skills")
         self.assertEqual(self.run_installer(home=broken_home).returncode, 1)
@@ -196,7 +199,9 @@ class AntigravityInstallerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.home = Path(self.tmp.name) / "home dir"
+        # Resolve symlinks (e.g. macOS /var -> /private/var) to match installer pwd -P output.
+        self.root = Path(self.tmp.name).resolve()
+        self.home = self.root / "home dir"
         self.home.mkdir()
 
     def run_installer(self, *args, home=None, gemini_home=None, extra_env=None):
@@ -206,7 +211,7 @@ class AntigravityInstallerTests(unittest.TestCase):
         env.update(extra_env or {})
         return subprocess.run(
             ["bash", str(ANTIGRAVITY_INSTALLER), *args],
-            cwd=self.tmp.name, env=env, text=True, capture_output=True,
+            cwd=str(self.root), env=env, text=True, capture_output=True,
         )
 
     def test_cli_help_and_invalid_args(self):
@@ -222,7 +227,9 @@ class AntigravityInstallerTests(unittest.TestCase):
         self.assertEqual(anchor.resolve(), REPO_ROOT.resolve())
         self.assertEqual((self.home / ".gemini/config/agents").resolve(), (REPO_ROOT / "agents").resolve())
         self.assertEqual((self.home / ".gemini/config/skills").resolve(), (REPO_ROOT / "skills").resolve())
-        self.assertTrue((self.home / ".gemini/config/skills.json").is_file())
+        skills_json = self.home / ".gemini/config/skills.json"
+        self.assertTrue(skills_json.is_file())
+        self.assertIn(str(anchor / "skills"), skills_json.read_text(encoding="utf-8"))
         # Idempotence: check should now pass
         self.assertEqual(self.run_installer("--check").returncode, 0)
         self.assertEqual(self.run_installer().returncode, 0)
@@ -239,7 +246,7 @@ class AntigravityInstallerTests(unittest.TestCase):
         self.assertTrue(marker.is_file())
         self.assertFalse((self.home / ".local/share/artifice").exists())
 
-        bad_home = Path(self.tmp.name) / "bad_home"
+        bad_home = self.root / "bad_home"
         bad_home.mkdir()
         (bad_home / ".gemini").write_text("file not dir\n", encoding="utf-8")
         self.assertEqual(self.run_installer(home=bad_home).returncode, 1)
@@ -258,7 +265,9 @@ class OmpInstallerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.home = Path(self.tmp.name) / "home dir"
+        # Resolve physical path so config.yml and conflict snippets match install_omp.sh pwd -P on macOS.
+        self.root = Path(self.tmp.name).resolve()
+        self.home = self.root / "home dir"
         self.home.mkdir()
 
     def run_installer(self, *args, home=None, agent_dir=None, profile=None, extra_env=None):
@@ -270,7 +279,7 @@ class OmpInstallerTests(unittest.TestCase):
         env.update(extra_env or {})
         return subprocess.run(
             ["bash", str(OMP_INSTALLER), *args],
-            cwd=self.tmp.name, env=env, text=True, capture_output=True,
+            cwd=str(self.root), env=env, text=True, capture_output=True,
         )
 
     def test_cli_help_and_invalid_args(self):
@@ -369,7 +378,7 @@ class OmpInstallerTests(unittest.TestCase):
         self.assertIn("conflict:", res.stdout)
         self.assertTrue(marker.is_file())
         self.assertFalse((self.home / ".local/share/artifice").exists())
-        bad_home = Path(self.tmp.name) / "bad_home"
+        bad_home = self.root / "bad_home"
         bad_home.mkdir()
         (bad_home / ".omp").write_text("file not dir\n", encoding="utf-8")
         self.assertEqual(self.run_installer(home=bad_home).returncode, 1)
@@ -818,6 +827,89 @@ class BashSyntaxRecursiveTests(unittest.TestCase):
             self.assertEqual(errors, 1)
 
 
+class PythonCompatibilityTests(unittest.TestCase):
+    """Tests ensuring Python 3.8+ syntax and eager-annotation compatibility."""
+
+    @staticmethod
+    def _python_38_compat_errors(source: str, filename: str) -> list:
+        """Return Python 3.8 compatibility errors for syntax and eager type hints."""
+        try:
+            tree = ast.parse(source, filename=filename, feature_version=(3, 8))
+        except SyntaxError as exc:
+            return [f"{filename}:{exc.lineno}: Python 3.8 SyntaxError: {exc.msg}"]
+
+        has_future = any(
+            isinstance(node, ast.ImportFrom)
+            and node.module == "__future__"
+            and any(alias.name == "annotations" for alias in node.names)
+            for node in tree.body
+        )
+        errors = []
+        pep585_names = {"list", "dict", "set", "tuple", "frozenset", "type"}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                if node.func.id in {"isinstance", "issubclass"} and len(node.args) >= 2:
+                    if any(
+                        isinstance(sub, ast.BinOp) and isinstance(sub.op, ast.BitOr)
+                        for sub in ast.walk(node.args[1])
+                    ):
+                        errors.append(
+                            f"{filename}:{node.lineno}: PEP 604 runtime union in {node.func.id}() requires Python 3.10+"
+                        )
+            if has_future:
+                continue
+            annotations = []
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                annotations.append(node.returns)
+                arg_nodes = list(node.args.posonlyargs) + list(node.args.args) + list(node.args.kwonlyargs)
+                if node.args.vararg is not None:
+                    arg_nodes.append(node.args.vararg)
+                if node.args.kwarg is not None:
+                    arg_nodes.append(node.args.kwarg)
+                annotations.extend(arg.annotation for arg in arg_nodes)
+            elif isinstance(node, ast.AnnAssign):
+                annotations.append(node.annotation)
+            for ann in annotations:
+                if ann is None:
+                    continue
+                for sub in ast.walk(ann):
+                    if isinstance(sub, ast.BinOp) and isinstance(sub.op, ast.BitOr):
+                        errors.append(
+                            f"{filename}:{sub.lineno}: PEP 604 union annotation without 'from __future__ import annotations'"
+                        )
+                    elif isinstance(sub, ast.Subscript) and isinstance(sub.value, ast.Name) and sub.value.id in pep585_names:
+                        errors.append(
+                            f"{filename}:{sub.lineno}: PEP 585 '{sub.value.id}[...]' annotation without 'from __future__ import annotations'"
+                        )
+        return errors
+
+    def test_python_38_syntax_and_annotation_compatibility(self):
+        self.assertTrue(self._python_38_compat_errors("def f(x: int | str) -> None:\n    pass\n", "bad604.py"))
+        self.assertTrue(self._python_38_compat_errors("def f(x: list[str]) -> None:\n    pass\n", "bad585.py"))
+        self.assertTrue(
+            self._python_38_compat_errors(
+                "from __future__ import annotations\ndef f(x):\n    return isinstance(x, int | str)\n",
+                "badruntime.py",
+            )
+        )
+        self.assertEqual(
+            self._python_38_compat_errors(
+                "from __future__ import annotations\ndef f(x: list[str]) -> str | None:\n    return None\n",
+                "good.py",
+            ),
+            [],
+        )
+
+        failures = []
+        for directory in (REPO_ROOT / "scripts", REPO_ROOT / "tests"):
+            for path in sorted(directory.glob("*.py")):
+                failures.extend(
+                    self._python_38_compat_errors(
+                        path.read_text(encoding="utf-8"),
+                        str(path.relative_to(REPO_ROOT)),
+                    )
+                )
+        self.assertEqual(failures, [])
 
 
 if __name__ == "__main__":
