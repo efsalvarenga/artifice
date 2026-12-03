@@ -110,14 +110,20 @@ OCCAM_LENSES: List[Tuple[str, str]] = [
 
 _ACTIVE_LOCK = threading.RLock()
 _ACTIVE_PGIDS: Set[int] = set()
+_ACTIVE_PROCS: Dict[int, subprocess.Popen] = {}
 _SHUTDOWN_EVENT = threading.Event()
 _LOG_LOCK = threading.Lock()
 _FRONTMATTER_RE = re.compile(r"\A---\r?\n.*?\r?\n---(?:\r?\n|\Z)", re.DOTALL)
 _RETRY_AFTER_RE = re.compile(r"Retry-After:\s*(\d+)", re.IGNORECASE)
+_URI_SCHEME_RE = re.compile(
+    r"(?<![A-Za-z0-9._+-])(?:file://(?:localhost(?=/))?|conversation://)",
+    re.IGNORECASE,
+)
 _PATH_LEFT_BOUNDARY = r"(?<![A-Za-z0-9._~/-])"
-_PATH_RIGHT_BOUNDARY = r"(?=/|\s|$|[\"'()\[\]<>,:;`{}|\\])"
+_PATH_RIGHT_BOUNDARY = r"(?=/|\s|$|[.?!*\"'()\[\]<>,:;`{}|\\])"
 _GENERIC_HOME_RE = re.compile(
-    _PATH_LEFT_BOUNDARY + r"/(?:home|Users)/[^/\s\"'()\[\]<>,:;`{}|\\]+"
+    _PATH_LEFT_BOUNDARY
+    + r"/+(?:home|Users)/[^/\s\"'()\[\]<>,:;`{}|\\*?]+?(?=[.?!*\"'()\[\]<>,:;`{}|\\]*(?:/|\s|$))"
 )
 
 
@@ -144,7 +150,7 @@ def sanitise_text(text: str, home: Optional[str] = None) -> str:
     """Redact local home prefixes (/home/<user>, /Users/<user>, $HOME) and URL schemes."""
     if not text:
         return text
-    result = text.replace("file://", "").replace("conversation://", "")
+    result = _URI_SCHEME_RE.sub("", text)
     raw_home = (home if home is not None else os.path.expanduser("~")).rstrip("/")
     real_home = os.path.realpath(raw_home).rstrip("/") if raw_home else ""
     candidates = sorted(
@@ -154,7 +160,7 @@ def sanitise_text(text: str, home: Optional[str] = None) -> str:
     )
     for candidate in candidates:
         home_re = re.compile(
-            _PATH_LEFT_BOUNDARY + re.escape(candidate) + _PATH_RIGHT_BOUNDARY
+            _PATH_LEFT_BOUNDARY + r"/+" + re.escape(candidate.lstrip("/")) + _PATH_RIGHT_BOUNDARY
         )
         result = home_re.sub("~", result)
     return _GENERIC_HOME_RE.sub("~", result)
@@ -188,8 +194,10 @@ def resolve_omp_bin(explicit: Optional[str]) -> Optional[str]:
             if os.path.isfile(explicit) and os.access(explicit, os.X_OK):
                 return os.path.abspath(explicit)
             return None
-        return shutil.which(explicit, path=_augmented_path())
-    return shutil.which("omp", path=_augmented_path())
+        found = shutil.which(explicit, path=_augmented_path())
+        return os.path.abspath(found) if found else None
+    found = shutil.which("omp", path=_augmented_path())
+    return os.path.abspath(found) if found else None
 
 
 def resolve_cache_root() -> Path:
@@ -286,13 +294,11 @@ def prune_old_runs(
 
 
 def resolve_log_path(repo_root: Path, cache_root: Path) -> Path:
-    """Use repo-local .omp-dispatch-log.jsonl only when gitignored; else cache_root."""
-    try:
-        proc = _run_audit_git(repo_root, ["check-ignore", "-q", ".omp-dispatch-log.jsonl"])
-        if proc.returncode == 0:
-            return repo_root / ".omp-dispatch-log.jsonl"
-    except OSError:
-        pass
+    """Use repo-local .omp-dispatch-log.jsonl only when repo_root is a Git root and ignores it."""
+    if _is_git_worktree_root(repo_root):
+        with contextlib.suppress(OSError):
+            if _run_audit_git(repo_root, ["check-ignore", "-q", ".omp-dispatch-log.jsonl"]).returncode == 0:
+                return repo_root / ".omp-dispatch-log.jsonl"
     return cache_root / "omp-dispatch-log.jsonl"
 
 
@@ -309,7 +315,7 @@ def append_log(log_path: Path, entry: dict) -> None:
 def validate_target_files(
     repo_root: Path, spec_path: Path, raw_targets: List[str]
 ) -> List[Path]:
-    """Confine implement --target-file entries strictly inside repo_root, excluding .git and spec."""
+    """Confine implement --target-file entries strictly inside repo_root, excluding .git, symlinks, dirs, and spec."""
     if not raw_targets:
         raise ValueError("At least one --target-file is required")
     real_repo = os.path.realpath(str(repo_root))
@@ -324,6 +330,8 @@ def validate_target_files(
         if any(part.lower() == ".git" for part in raw_path.parts):
             raise ValueError(f"--target-file cannot target .git: {raw}")
         candidate = raw_path if raw_path.is_absolute() else (Path(real_repo) / raw_path)
+        if os.path.islink(candidate):
+            raise ValueError(f"--target-file cannot be a symlink: {raw}")
         real_target = os.path.realpath(str(candidate))
         if not _is_strictly_inside(real_target, real_repo):
             raise ValueError(f"--target-file escapes repository root: {raw}")
@@ -336,7 +344,7 @@ def validate_target_files(
             and os.path.samefile(candidate, spec_path)
         ):
             raise ValueError(f"--target-file cannot target --spec: {raw}")
-        if os.path.isdir(real_target) and not os.path.islink(candidate):
+        if os.path.isdir(real_target):
             raise ValueError(f"--target-file cannot target a directory: {raw}")
         if real_target not in seen:
             seen.add(real_target)
@@ -368,14 +376,9 @@ def validate_payload_paths(
             resolved.append(Path(real_path))
             continue
 
-        if (
-            real_runs is not None
-            and trace_id
-            and repo_root_hash
-            and _is_strictly_inside(real_path, real_runs)
-        ):
+        if real_runs is not None and _is_strictly_inside(real_path, real_runs):
             rel_parts = Path(os.path.relpath(real_path, real_runs)).parts
-            if rel_parts:
+            if trace_id and repo_root_hash and rel_parts:
                 summary_path = Path(real_runs) / rel_parts[0] / "summary.json"
                 if summary_path.is_file():
                     try:
@@ -389,6 +392,9 @@ def validate_payload_paths(
                     ):
                         resolved.append(Path(real_path))
                         continue
+            raise ValueError(
+                f"Cached run path requires matching --trace-id and repository hash in summary.json: {raw}"
+            )
 
         raise ValueError(f"Payload path outside repository root: {raw}")
 
@@ -461,22 +467,40 @@ def acquire_repo_lock(cache_root: Path, repo_root: Path) -> TextIO:
 
 
 def _audit_git_env() -> Dict[str, str]:
-    env = dict(os.environ)
-    env["GIT_CONFIG_NOSYSTEM"] = "1"
-    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update({
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_OPTIONAL_LOCKS": "0",
+        "GIT_NO_LAZY_FETCH": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+    })
     return env
 
 
-def _run_audit_git(repo_root: Path, args: List[str]) -> subprocess.CompletedProcess:
-    cmd = [
-        "git", "-C", str(repo_root),
-        "-c", "core.hooksPath=/dev/null",
-        "-c", "core.fsmonitor=false",
-        *args,
-    ]
+def _run_audit_git(repo_root: Path, args: List[str], mask_hooks: bool = True) -> subprocess.CompletedProcess:
+    cmd = ["git", "--no-pager", "--no-replace-objects", "-C", str(repo_root)]
+    if mask_hooks:
+        cmd.extend(["-c", "core.hooksPath=/dev/null"])
+    cmd.extend(["-c", "core.fsmonitor=false", *args])
     return subprocess.run(
         cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=_audit_git_env(), check=False
     )
+
+
+def _git_worktree_toplevel(path: Path) -> Optional[Path]:
+    if not path.is_dir():
+        return None
+    proc = _run_audit_git(path, ["rev-parse", "--show-toplevel"])
+    if proc.returncode != 0:
+        return None
+    raw = proc.stdout.decode("utf-8", errors="replace").strip()
+    return Path(os.path.realpath(raw)) if raw else None
+
+
+def _is_git_worktree_root(path: Path) -> bool:
+    top = _git_worktree_toplevel(path)
+    return top is not None and top == Path(os.path.realpath(str(path)))
 
 
 def _stat_path(path: Path) -> Tuple[int, int]:
@@ -527,9 +551,11 @@ def _parse_porcelain_z(payload: bytes) -> List[str]:
 
 
 def _require_git_work_tree(repo_root: Path) -> None:
-    inside = _run_audit_git(repo_root, ["rev-parse", "--is-inside-work-tree"])
-    if inside.returncode != 0 or inside.stdout.decode("utf-8", errors="replace").strip() != "true":
+    top = _git_worktree_toplevel(repo_root)
+    if top is None:
         raise ValueError(f"Not inside a Git working tree: {repo_root}")
+    if top != Path(os.path.realpath(str(repo_root))):
+        raise ValueError(f"--repo must be the Git working tree root ({top}), got subdirectory: {repo_root}")
 
 
 def _resolve_git_dir(repo_root: Path, flag: str) -> Path:
@@ -579,10 +605,25 @@ def snapshot_worktree_state(
         state[".git-meta/config.worktree"] = _stat_path(config_wt)
 
     hooks_dir = common_dir / "hooks"
+    real_hooks_dir = Path(os.path.realpath(str(hooks_dir)))
     if os.path.islink(hooks_dir):
         state[".git-meta/hooks"] = _stat_path(hooks_dir)
-    elif hooks_dir.is_dir():
-        state.update(_walk_tree_entries(hooks_dir, hooks_dir, ".git-meta/hooks/"))
+    if real_hooks_dir.is_dir():
+        state.update(_walk_tree_entries(real_hooks_dir, real_hooks_dir, ".git-meta/hooks/"))
+
+    custom_proc = _run_audit_git(repo_root, ["rev-parse", "--git-path", "hooks"], mask_hooks=False)
+    if custom_proc.returncode == 0:
+        raw_ch = custom_proc.stdout.decode("utf-8", errors="replace").strip()
+        if raw_ch:
+            cand_ch = Path(raw_ch) if os.path.isabs(raw_ch) else (repo_root / raw_ch)
+            real_ch = os.path.realpath(str(cand_ch))
+            real_repo = os.path.realpath(str(repo_root))
+            if (
+                real_ch != str(real_hooks_dir)
+                and os.path.isdir(real_ch)
+                and (_is_within(real_ch, real_repo) or _is_within(real_ch, str(common_dir)))
+            ):
+                state.update(_walk_tree_entries(Path(real_ch), Path(real_ch), ".git-meta/custom-hooks/"))
 
     return state
 
@@ -641,7 +682,7 @@ def reap_descendants(pid: int, kill: bool = True) -> List[int]:
     else:
         try:
             ps_out = subprocess.run(
-                ["ps", "-ax", "-o", "pid=,ppid="],
+                ["ps", "-ax", "-o", "pid=", "-o", "ppid="],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False,
             ).stdout or ""
         except OSError:
@@ -667,22 +708,48 @@ def reap_descendants(pid: int, kill: bool = True) -> List[int]:
     return descendants
 
 
-def _kill_process_tree(pid: int, pre_snapshot: Optional[List[int]] = None) -> None:
+def _pgid_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def _kill_process_tree(
+    target: Union[int, subprocess.Popen], pre_snapshot: Optional[List[int]] = None
+) -> None:
+    proc = target if isinstance(target, subprocess.Popen) else None
+    pid = proc.pid if proc is not None else int(target)
     snap = pre_snapshot if pre_snapshot is not None else reap_descendants(pid, kill=False)
     with contextlib.suppress(OSError):
         os.killpg(pid, signal.SIGTERM)
     reaped_leader = False
     deadline = time.monotonic() + KILL_GRACE_S
     while time.monotonic() < deadline:
-        try:
-            if os.waitpid(pid, os.WNOHANG)[0] == pid:
-                reaped_leader = True
-                break
-        except ChildProcessError:
-            reaped_leader = True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             break
-        time.sleep(0.05)
-    if not reaped_leader:
+        if proc is not None:
+            if not reaped_leader:
+                try:
+                    proc.wait(timeout=min(0.05, remaining))
+                    reaped_leader = True
+                except subprocess.TimeoutExpired:
+                    pass
+        elif not reaped_leader:
+            try:
+                if os.waitpid(pid, os.WNOHANG)[0] == pid:
+                    reaped_leader = True
+            except ChildProcessError:
+                reaped_leader = True
+        if reaped_leader and not _pgid_alive(pid):
+            break
+        if reaped_leader or proc is None:
+            time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+    if not reaped_leader or _pgid_alive(pid):
         with contextlib.suppress(OSError):
             os.killpg(pid, signal.SIGKILL)
     for desc_pid in snap:
@@ -697,13 +764,16 @@ def _drain_proc(proc: subprocess.Popen) -> None:
         if stream is not None:
             with contextlib.suppress(OSError):
                 stream.close()
-    if proc.returncode is None:
-        try:
-            proc.wait(timeout=1.0)
-        except subprocess.TimeoutExpired:
-            _kill_process_tree(proc.pid)
-            with contextlib.suppress(subprocess.TimeoutExpired):
+    if proc.poll() is None:
+        if _SHUTDOWN_EVENT.is_set():
+            _kill_process_tree(proc)
+        else:
+            try:
                 proc.wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                _kill_process_tree(proc)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=1.0)
 
 
 def _exec_omp_process(
@@ -728,8 +798,9 @@ def _exec_omp_process(
             abort_now = True
         else:
             _ACTIVE_PGIDS.add(proc.pid)
+            _ACTIVE_PROCS[proc.pid] = proc
     if abort_now:
-        _kill_process_tree(proc.pid)
+        _kill_process_tree(proc)
         _drain_proc(proc)
         raise InterruptedError("Shutdown requested")
 
@@ -738,7 +809,7 @@ def _exec_omp_process(
         return (proc.returncode if proc.returncode is not None else 1, stdout, stderr, False)
     except subprocess.TimeoutExpired as exc:
         pre_snapshot = reap_descendants(proc.pid, kill=False)
-        _kill_process_tree(proc.pid, pre_snapshot=pre_snapshot)
+        _kill_process_tree(proc, pre_snapshot=pre_snapshot)
         try:
             rem_out, rem_err = proc.communicate(timeout=2.0)
         except (subprocess.TimeoutExpired, ValueError, OSError):
@@ -751,9 +822,12 @@ def _exec_omp_process(
         )
         return (124, (out_parts or "") + (rem_out or ""), (err_parts or "") + (rem_err or ""), True)
     finally:
-        with _ACTIVE_LOCK:
-            _ACTIVE_PGIDS.discard(proc.pid)
-        _drain_proc(proc)
+        try:
+            _drain_proc(proc)
+        finally:
+            with _ACTIVE_LOCK:
+                _ACTIVE_PGIDS.discard(proc.pid)
+                _ACTIVE_PROCS.pop(proc.pid, None)
 
 
 def run_omp_once(
@@ -1191,7 +1265,10 @@ def _run_workload(
     except _PreFlightError as exc:
         _emit_summary(
             _error_envelope(
-                workload, "invalid_args", str(exc), getattr(args, "trace_id", None), producer=producer
+                workload, "invalid_args", str(exc),
+                ctx.trace_id if ctx else getattr(args, "trace_id", None),
+                ctx.repo_root if ctx else None,
+                producer=producer,
             )
         )
         return 2
@@ -1343,7 +1420,7 @@ def cmd_egm_review(args: argparse.Namespace) -> int:
                     ctx.repo_root, [args.stage5_report], cache_root=ctx.cache_root,
                     trace_id=ctx.trace_id, repo_root_hash=ctx.r_hash,
                 )[0]
-                stage5_report_text = _read_utf8_file(s5_path, "--stage5-report")
+                stage5_report_text = _read_utf8_file(s5_path, "--stage5-report", require_nonempty=True)
 
             context_paths = validate_payload_paths(ctx.repo_root, args.context_file or [])
             context_entries = [
@@ -1395,8 +1472,8 @@ def cmd_egm_review(args: argparse.Namespace) -> int:
                 ]
                 if not spec["include_context"]:
                     meta.append(
-                        "Self-Containment Rule: Evaluate TargetFile excerpts strictly on their own; "
-                        "do NOT call read, grep, or glob tools."
+                        f"Self-Containment Rule: Evaluate TargetFile on its own; "
+                        f"do NOT read, grep, or glob any path outside TargetFile ({rel_target})."
                     )
                 stage_tasks.append((
                     f"s{stage_num}_{lens_name}", stage_num, lens_name,
@@ -1540,15 +1617,6 @@ def cmd_implement(args: argparse.Namespace) -> int:
 
         try:
             started = time.monotonic()
-            if not verify_lock_intact(lock_fh, lock_path):
-                _emit_summary(
-                    _error_envelope(
-                        "implement", "lockfile_contended", "lockfile inode changed before spawn",
-                        ctx.trace_id, ctx.repo_root, producer="omp",
-                    )
-                )
-                return 2
-
             before = snapshot_worktree_state(ctx.repo_root)
             run_dir = _create_run_dir(
                 Path(args.out_dir) if args.out_dir else None,
@@ -1575,25 +1643,46 @@ def cmd_implement(args: argparse.Namespace) -> int:
                 metadata_lines=["Mode: IMPLEMENT", f"trace_id: {ctx.trace_id}", f"Specification: {rel_spec}"],
                 payload_section="\n\n".join(payload_parts),
             )
-            result = run_lens_with_retry(
-                omp_bin=ctx.omp_bin, key="implement", stage=None, prompt=prompt,
-                run_dir=run_dir, repo_root=ctx.repo_root, model=args.model, thinking=args.thinking,
-                tools=IMPLEMENT_TOOLS, timeout_s=args.timeout, approval_mode="write", lens_name="implement",
-                should_retry=lambda: not audit_scope(
-                    ctx.repo_root, before, snapshot_worktree_state(ctx.repo_root), allowed_rel
-                ),
-            )
-            unexpected = audit_scope(ctx.repo_root, before, snapshot_worktree_state(ctx.repo_root), allowed_rel)
             if not verify_lock_intact(lock_fh, lock_path):
                 _emit_summary(
                     _error_envelope(
-                        "implement", "lockfile_contended", "lockfile inode changed before release",
+                        "implement", "lockfile_contended", "lockfile inode changed before spawn",
                         ctx.trace_id, ctx.repo_root, producer="omp",
                     )
                 )
                 return 2
 
+            result = run_lens_with_retry(
+                omp_bin=ctx.omp_bin, key="implement", stage=None, prompt=prompt,
+                run_dir=run_dir, repo_root=ctx.repo_root, model=args.model, thinking=args.thinking,
+                tools=IMPLEMENT_TOOLS, timeout_s=args.timeout, approval_mode="write", lens_name="implement",
+                should_retry=lambda: verify_lock_intact(lock_fh, lock_path) and not audit_scope(
+                    ctx.repo_root, before, snapshot_worktree_state(ctx.repo_root), allowed_rel
+                ),
+            )
+            unexpected = audit_scope(ctx.repo_root, before, snapshot_worktree_state(ctx.repo_root), allowed_rel)
             partial = result["status"] not in ("ok", "retried-ok")
+            if not verify_lock_intact(lock_fh, lock_path):
+                contended_summary = {
+                    "workload": "implement",
+                    "trace_id": ctx.trace_id,
+                    "repo_root_hash": ctx.r_hash,
+                    "producer": "omp",
+                    "requires_elephant_verification": True,
+                    "model": args.model,
+                    "thinking": args.thinking,
+                    "partial": True,
+                    "scope_violation": bool(unexpected),
+                    "unexpected_paths": unexpected,
+                    "run_dir": str(run_dir),
+                    "total_elapsed_s": round(time.monotonic() - started, 3),
+                    "results": [result],
+                    "error": "lockfile_contended",
+                    "detail": "lockfile inode changed before release",
+                }
+                _emit_summary(contended_summary, run_dir=run_dir, log_path=log_path)
+                return 2
+
             return _finish_workload(
                 "implement", ctx, "omp", args, run_dir, log_path, started, [result],
                 partial, scope_violation=bool(unexpected), unexpected_paths=unexpected,
@@ -1651,8 +1740,12 @@ def cmd_health(args: argparse.Namespace) -> int:
         _emit_health(omp_bin, None, egm_dir, error="invalid_args", detail="--timeout must be >= 1")
         return 2
 
-    ver_rc, ver_out, ver_err, ver_timed_out = _exec_omp_process([omp_bin, "--version"], None, args.timeout)
-    omp_version = None if ver_timed_out else ((ver_out or ver_err or "").strip() or None)
+    ver_exec_detail: Optional[str] = None
+    try:
+        ver_rc, ver_out, ver_err, ver_timed_out = _exec_omp_process([omp_bin, "--version"], None, args.timeout)
+        omp_version = None if ver_timed_out else ((ver_out or ver_err or "").strip() or None)
+    except OSError as exc:
+        ver_rc, ver_timed_out, omp_version, ver_exec_detail = 1, False, None, str(exc)
 
     warnings: List[str] = []
     drift = False
@@ -1677,12 +1770,16 @@ def cmd_health(args: argparse.Namespace) -> int:
         except (OSError, ValueError, UnicodeDecodeError) as exc:
             config_error = f"Invalid EGM plugin.json: {exc}"
 
-    git_proc = _run_audit_git(egm_dir, ["rev-parse", "HEAD"])
-    if git_proc.returncode == 0:
-        egm_commit = git_proc.stdout.decode("utf-8", errors="replace").strip()
-        if not egm_commit.startswith(EGM_BASELINE_COMMIT):
+    if _is_git_worktree_root(egm_dir):
+        git_proc = _run_audit_git(egm_dir, ["rev-parse", "HEAD"])
+        if git_proc.returncode == 0:
+            egm_commit = git_proc.stdout.decode("utf-8", errors="replace").strip()
+            if not egm_commit.startswith(EGM_BASELINE_COMMIT):
+                drift = True
+                warnings.append(f"EGM commit {egm_commit[:12]} differs from tested baseline {EGM_BASELINE_COMMIT}")
+        else:
             drift = True
-            warnings.append(f"EGM commit {egm_commit[:12]} differs from tested baseline {EGM_BASELINE_COMMIT}")
+            warnings.append("EGM directory is not a Git repository; commit drift unchecked")
     else:
         drift = True
         warnings.append("EGM directory is not a Git repository; commit drift unchecked")
@@ -1704,17 +1801,22 @@ def cmd_health(args: argparse.Namespace) -> int:
         except (OSError, UnicodeDecodeError):
             missing.append(str(path.relative_to(egm_dir)))
 
-    exit_code, error_str = 0, None
+    exit_code, error_str, detail_str = 0, None, None
     if config_error is not None:
-        exit_code, error_str = 2, config_error
+        exit_code, error_str, detail_str = 2, "invalid_egm_plugin", config_error
     elif missing:
         exit_code, error_str = 2, "missing_personas"
     elif ver_timed_out:
         exit_code, error_str = 124, "omp_version_timeout"
+    elif ver_exec_detail is not None:
+        exit_code, error_str, detail_str = 1, "omp_version_exec_error", ver_exec_detail
     elif ver_rc != 0:
         exit_code, error_str = 1, f"omp_version_exit_{ver_rc}"
 
-    _emit_health(omp_bin, omp_version, egm_dir, egm_version, egm_commit, drift, warnings, missing, error_str)
+    _emit_health(
+        omp_bin, omp_version, egm_dir, egm_version, egm_commit,
+        drift, warnings, missing, error_str, detail=detail_str,
+    )
     return exit_code
 
 
@@ -1723,25 +1825,29 @@ def _add_shared_workload_flags(
     default_timeout: int,
     require_trace_id: bool = False,
 ) -> None:
-    parser.add_argument("--repo", default=".", help="Target repository root (default '.')")
+    parser.add_argument("--repo", default=".", help="Target Git repository root (default '.')")
     parser.add_argument(
         "--trace-id",
         required=require_trace_id,
         default=None,
-        help="Trace identifier matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+        help="Trace identifier matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ (auto-generated when omitted)",
     )
-    parser.add_argument("--model", default=DEFAULT_MODEL, help="omp model identifier")
-    parser.add_argument("--thinking", default=DEFAULT_THINKING, help="omp thinking level")
+    parser.add_argument("--model", default=DEFAULT_MODEL, help=f"omp model identifier (default {DEFAULT_MODEL})")
+    parser.add_argument("--thinking", default=DEFAULT_THINKING, help=f"omp thinking level (default {DEFAULT_THINKING})")
     parser.add_argument(
-        "--timeout", type=int, default=default_timeout, help="Per-lens/pass timeout in seconds"
+        "--timeout", type=int, default=default_timeout, help=f"Per-lens/pass timeout in seconds (default {default_timeout})"
     )
     parser.add_argument(
-        "--max-workers", type=int, default=DEFAULT_MAX_WORKERS, help="Parallel worker cap (1..4)"
+        "--max-workers", type=int, default=DEFAULT_MAX_WORKERS, help=f"Parallel worker cap 1..4 (default {DEFAULT_MAX_WORKERS})"
     )
     parser.add_argument(
         "--egm-dir", default=str(resolve_default_egm_dir()), help="Upstream EGM plugin root"
     )
-    parser.add_argument("--out-dir", default=None, help="Out-of-tree output directory override")
+    parser.add_argument(
+        "--out-dir",
+        default=None,
+        help="Out-of-tree output directory override (default ${XDG_CACHE_HOME:-~/.cache}/artifice/omp-dispatch/runs; in-repo paths exit 2)",
+    )
     parser.add_argument("--omp-bin", default=None, help="Explicit omp executable path")
 
 
@@ -1777,7 +1883,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_rev.add_argument(
         "--stage5-report",
         default=None,
-        help="Stage 5 report path (required for standalone stage 8; matching --trace-id under <cache>/runs/)",
+        help="Repo-confined Stage 5 report path, or ${XDG_CACHE_HOME:-~/.cache}/artifice/omp-dispatch/runs/<dir>/... matching --trace-id and repo_root_hash (required for standalone stage 8)",
     )
     p_rev.add_argument("--context-file", action="append", default=[], help="Repo-confined GoldfishContext file (repeatable)")
     p_rev.set_defaults(handler=cmd_egm_review)
@@ -1796,7 +1902,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Repo-confined bundle directory (require --artefact and/or --bundle-dir)",
     )
     p_occam.add_argument(
-        "--producer", choices=["human", "agy", "omp"], default="human", help="Code producer provenance"
+        "--producer", choices=["human", "agy", "omp"], default="human", help="Code producer provenance (default human)"
     )
     p_occam.set_defaults(handler=cmd_occam_review)
 
@@ -1804,12 +1910,12 @@ def build_parser() -> argparse.ArgumentParser:
     _add_shared_workload_flags(p_impl, DEFAULT_IMPLEMENT_TIMEOUT_S)
     p_impl.add_argument("--spec", required=True, help="Repo-confined approved design spec")
     p_impl.add_argument(
-        "--target-file", action="append", required=True, help="Repo-confined allowed target file (repeatable)"
+        "--target-file", action="append", required=True, help="Repo-confined allowed target file (required, repeatable)"
     )
     p_impl.add_argument(
         "--failure-file",
         default=None,
-        help="Repo-confined verification failure trace (or <cache>/runs/ with matching --trace-id)",
+        help="Repo-confined verification failure trace, or ${XDG_CACHE_HOME:-~/.cache}/artifice/omp-dispatch/runs/<dir>/... matching --trace-id and repo_root_hash",
     )
     p_impl.set_defaults(handler=cmd_implement)
 
@@ -1820,7 +1926,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_health.add_argument("--omp-bin", default=None, help="Explicit omp executable path")
     p_health.add_argument(
-        "--timeout", type=int, default=DEFAULT_HEALTH_TIMEOUT_S, help="omp --version timeout"
+        "--timeout", type=int, default=DEFAULT_HEALTH_TIMEOUT_S, help=f"omp --version timeout in seconds (default {DEFAULT_HEALTH_TIMEOUT_S})"
     )
     p_health.set_defaults(handler=cmd_health)
 
@@ -1829,9 +1935,44 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _reap_active_pgids() -> None:
     with _ACTIVE_LOCK:
-        pids = list(_ACTIVE_PGIDS)
-    for pid in pids:
-        _kill_process_tree(pid)
+        items = [(pid, _ACTIVE_PROCS.get(pid)) for pid in list(_ACTIVE_PGIDS)]
+    if not items:
+        return
+    snapshots: Dict[int, List[int]] = {}
+    for pid, _ in items:
+        snapshots[pid] = reap_descendants(pid, kill=False)
+        with contextlib.suppress(OSError):
+            os.killpg(pid, signal.SIGTERM)
+    deadline = time.monotonic() + KILL_GRACE_S
+    pending = dict(items)
+    while pending and time.monotonic() < deadline:
+        for pid, proc in list(pending.items()):
+            leader_done = False
+            if proc is not None:
+                if proc.poll() is not None:
+                    leader_done = True
+            else:
+                try:
+                    leader_done = os.waitpid(pid, os.WNOHANG)[0] == pid
+                except ChildProcessError:
+                    leader_done = True
+            if leader_done and not _pgid_alive(pid):
+                pending.pop(pid, None)
+        if pending:
+            time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+    for pid, proc in items:
+        leader_alive = proc.poll() is None if proc is not None else _pgid_alive(pid)
+        if leader_alive or _pgid_alive(pid):
+            with contextlib.suppress(OSError):
+                os.killpg(pid, signal.SIGKILL)
+        for desc_pid in snapshots.get(pid, []):
+            with contextlib.suppress(OSError):
+                os.kill(desc_pid, signal.SIGKILL)
+        if leader_alive:
+            reap_descendants(pid, kill=True)
+        if proc is not None:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=0.5)
 
 
 def _install_signal_handlers() -> Dict[int, Any]:
@@ -1839,6 +1980,8 @@ def _install_signal_handlers() -> Dict[int, Any]:
     _SHUTDOWN_EVENT.clear()
 
     def _handle(signum: int, _frame: Any) -> None:
+        if _SHUTDOWN_EVENT.is_set():
+            return
         _SHUTDOWN_EVENT.set()
         raise SystemExit(128 + signum)
 

@@ -1,6 +1,6 @@
 # Artifice
 
-A curated, version-controlled collection of shared agent skills, procedures, and workflows for Google Antigravity, GitHub Copilot, and omp (oh-my-pi).
+A curated, version-controlled collection of shared agent skills, procedures, and workflows for Google Antigravity (`agy`), GitHub Copilot, and omp (oh-my-pi).
 
 *Artifice* (English: the craft, the ingenious device; Portuguese *artífice*: the master craftsman, the architect of a work) serves as the centralised repository of capabilities mounted globally across all local development projects.
 
