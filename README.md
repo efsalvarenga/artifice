@@ -95,7 +95,7 @@ Delivery workflow: pick up an issue (`gh issue view <N>`) → implement against 
 ### 4. `omp-dispatch`
 
 * **Trigger:** `/omp-dispatch <brainstorm|egm-review|occam-review|implement|health> [args]`
-* **Role:** [Headless `omp` (`oh-my-pi`) CLI offload](skills/omp-dispatch/SKILL.md) for Google Antigravity (`agy`) — dispatches bounded [Elephant-Goldfish Model (EGM)](#external-prerequisites-upstream-egm) brainstorm Step 2, EGM review Stages 5–9, 4-lens zero-context Occam PR reviews ([skills/review/SKILL.md](skills/review/SKILL.md)), and bash-free spec implementation to Mistral via `omp` ([design 011](docs/designs/011_omp_dispatch_cli.md), issue #65).
+* **Role:** [Headless `omp` (`oh-my-pi`) CLI offload](skills/omp-dispatch/SKILL.md) for Google Antigravity (`agy`) — dispatches bounded [Elephant-Goldfish Model (EGM)](#external-prerequisites-upstream-egm) brainstorm Step 2, EGM review Stages 5–9, 4-lens zero-context Occam PR reviews ([skills/review/SKILL.md](skills/review/SKILL.md)), and bash-free spec implementation to Mistral via `omp` ([design 011](docs/designs/011_omp_dispatch_cli.md), [Design 012](docs/designs/012_retire_privacy_marker_gates.md), https://github.com/efsalvarenga/artifice/issues/65).
 
 ## Core Scripts & Verification
 
@@ -143,7 +143,7 @@ Specification workflows (`/egm-brainstorm`, `/egm-draft`, `/egm-review`, `/egm-r
 
 ## Model Dispatch Surface (retired)
 
-Design 004's discovery CLI (`scripts/vibe_execute.py discover`, `scripts/check_ollama.py select`) and the `skills/vibe-execute/` gateway were retired by [design 008](docs/designs/008_vibe_shrink_review_gh_posting.md), and the remaining `Privacy: on-device` / `Review: local-only` scan was retired by [Design 012](docs/designs/012_retire_privacy_marker_gates.md) (mounted Artifice harnesses and `mistral_ocr.py` use ambient hosted credentials as hosted-only tools; on-device workloads run via standalone local scripts outside Artifice). Bounded opt-in `agy` → `omp` offloading for `brainstorm`, `egm-review`, `occam-review`, and `implement` is provided by `scripts/omp-dispatch` and [skills/omp-dispatch/SKILL.md](skills/omp-dispatch/SKILL.md) ([design 011](docs/designs/011_omp_dispatch_cli.md), issue #65).
+Design 004's discovery CLI (`scripts/vibe_execute.py discover`, `scripts/check_ollama.py select`) and the `skills/vibe-execute/` gateway were retired by [design 008](docs/designs/008_vibe_shrink_review_gh_posting.md), and the remaining `Privacy: on-device` / `Review: local-only` scan was retired by [Design 012](docs/designs/012_retire_privacy_marker_gates.md) (mounted Artifice harnesses and `mistral_ocr.py` use ambient hosted credentials as hosted-only tools; on-device workloads run via standalone local scripts outside Artifice). Bounded opt-in `agy` → `omp` offloading for `brainstorm`, `egm-review`, `occam-review`, `implement`, and `health` is provided by `scripts/omp-dispatch` and [skills/omp-dispatch/SKILL.md](skills/omp-dispatch/SKILL.md) ([design 011](docs/designs/011_omp_dispatch_cli.md), https://github.com/efsalvarenga/artifice/issues/65).
 
 Resolve and export `ARTIFICE_ROOT`: use its explicit value when set, otherwise `$HOME/.local/share/artifice` when present, otherwise `$HOME/Repos/artifice`. Verify readable `agents`, `skills` and `scripts` directories before invoking shared scripts.
 

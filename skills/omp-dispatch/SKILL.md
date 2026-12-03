@@ -2,44 +2,41 @@
 name: omp-dispatch
 version: 1.0.0
 description: >-
-  Offload bounded, context-heavy Elephant-Goldfish Model (EGM) brainstorm Step 2,
-  EGM review Stages 5-9, 4-lens zero-context PR reviews, and bash-free spec
-  implementation from Google Antigravity (agy) to headless oh-my-pi (omp) CLI.
+  Offload operator-requested Elephant-Goldfish Model (EGM) brainstorm/review,
+  4-lens zero-context PR reviews, and bash-free spec implementation from Google
+  Antigravity (agy) to headless oh-my-pi (omp) CLI.
 argument-hint: "<brainstorm|egm-review|occam-review|implement|health> [args]"
 ---
 
 # `omp-dispatch`: Headless `omp` CLI Offload
 
-Offload bounded workloads from Google Antigravity (`agy`, stateful Elephant orchestrator) to headless `oh-my-pi` (`omp`) via [the Python runner](../../scripts/omp_dispatch.py) without touching personal client config, per [design 011](../../docs/designs/011_omp_dispatch_cli.md). Workloads wrap upstream Elephant-Goldfish Model (EGM) Goldfish review lenses (`brainstorm`, `egm-review`), the 4-lens zero-context "Occam" PR review (`occam-review`), bash-free spec implementation (`implement`), and pre-flight checks (`health`).
+Offload **operator-requested** bounded workloads (never silent model substitution) from Google Antigravity (`agy`, stateful Elephant) to headless `oh-my-pi` (`omp`) via [omp_dispatch.py](../../scripts/omp_dispatch.py) without touching personal config ([design 011](../../docs/designs/011_omp_dispatch_cli.md)): upstream Elephant-Goldfish Model (EGM) Goldfish lenses (`brainstorm`, `egm-review`), 4-lens zero-context "Occam" PR review (`occam-review`), bash-free implementation (`implement`), and `health`.
 
-Resolve and export `ARTIFICE_ROOT` from its explicit value when set, otherwise `$HOME/.local/share/artifice` when present, otherwise `$HOME/Repos/artifice`, and resolve links from `ARTIFICE_ROOT/skills/omp-dispatch/`. Verify readable `agents`, `skills` and `scripts` directories; stop on failure.
+Resolve and export `ARTIFICE_ROOT` (explicit value, else `$HOME/.local/share/artifice`, else `$HOME/Repos/artifice`), and resolve links from `ARTIFICE_ROOT/skills/omp-dispatch/`. Verify readable `agents`, `skills` and `scripts` directories; stop on failure.
 
 ## 1. Invocation & Wakeup Hints
 
-Invoke `"${ARTIFICE_ROOT:-$HOME/Repos/artifice}/scripts/omp-dispatch"` via Antigravity's `run_command` tool with `BypassSandbox: true`, `WaitMsBeforeAsync: 5000`, and `NotificationTimeoutSeconds`:
-
-* `900` for single-stage `egm-review` or `occam-review` (per-lens timeout `600 s`).
-* `1050` for `implement` (default timeout `900 s`).
-* `1500` for `brainstorm` or `egm-review --stage 5-9`.
-
-Single-lens `429`-retry worst case reaches `1320 s` (multi-wave `brainstorm` / `5-9` longer); on any early wakeup notification, re-wait until process exit.
+Invoke `"${ARTIFICE_ROOT:-$HOME/Repos/artifice}/scripts/omp-dispatch"` via Antigravity's `run_command` with `BypassSandbox: true`, `WaitMsBeforeAsync: 5000`, and `NotificationTimeoutSeconds` `900` (single-stage `egm-review` / `occam-review`, `600 s`/lens), `1050` (`implement`, `900 s`), or `1500` (`brainstorm` / `egm-review --stage 5-9`). Single-lens `429`-retry worst case reaches `1320 s` (multi-wave runs longer); on early wakeups, re-wait until process exit.
 
 ```bash
 "${ARTIFICE_ROOT:-$HOME/Repos/artifice}/scripts/omp-dispatch" health
-"${ARTIFICE_ROOT:-$HOME/Repos/artifice}/scripts/omp-dispatch" brainstorm --concept-file <path>
-"${ARTIFICE_ROOT:-$HOME/Repos/artifice}/scripts/omp-dispatch" egm-review --target <design.md> --stage <5|6|7|8|9|5-9> [--feature-range S-E] [--detailed-range S-E] [--stage5-report <path>] [--context-file <path>]
-"${ARTIFICE_ROOT:-$HOME/Repos/artifice}/scripts/omp-dispatch" occam-review --trace-id <id> --artefact <path> [--bundle-dir <dir>] [--producer <human|agy|omp>]
-"${ARTIFICE_ROOT:-$HOME/Repos/artifice}/scripts/omp-dispatch" implement --spec <design.md> --target-file <rel> [--failure-file <path>]
+"${ARTIFICE_ROOT:-$HOME/Repos/artifice}/scripts/omp-dispatch" brainstorm --concept-file <path> [--trace-id <id>]
+"${ARTIFICE_ROOT:-$HOME/Repos/artifice}/scripts/omp-dispatch" egm-review --target <design.md> --stage <5|6|7|8|9|5-9> [--trace-id <id>] [--feature-range S-E] [--detailed-range S-E] [--stage5-report <path>] [--context-file <path>]
+"${ARTIFICE_ROOT:-$HOME/Repos/artifice}/scripts/omp-dispatch" occam-review --trace-id <id> [--artefact <path>...] [--bundle-dir <dir>] [--producer <human|agy|omp>]
+"${ARTIFICE_ROOT:-$HOME/Repos/artifice}/scripts/omp-dispatch" implement --spec <design.md> --target-file <rel>... [--trace-id <id>] [--failure-file <path>]
 ```
+
+Stage-required flags (`exit 2` if omitted): `--feature-range` (`6,7,5-9`), `--detailed-range` (`6,9,5-9`), `--stage5-report` (`8`, requiring matching `--trace-id` under `<cache>/runs/`). `occam-review` requires repeatable `--artefact` and/or `--bundle-dir`; `implement` accepts repeatable `--target-file`.
 
 ## 2. Result Consumption, Gates & `implement` Loop
 
-* **Summary-first:** Read the bounded stdout JSON (`preview` ≤400 chars) first and open out-of-tree `report_path` files selectively; run logs go to gitignored `.omp-dispatch-log.jsonl` (or `${XDG_CACHE_HOME:-$HOME/.cache}/artifice/omp-dispatch/omp-dispatch-log.jsonl` if unignored). Never paste `run_dir` or `report_path` into GitHub comments — post only redacted `preview` strings or separately sanitised summaries per [the review skill](../review/SKILL.md).
-* **Partial-run gate:** If `"partial": true` or any lens is `not-run-timeout` / `not-run-failed`, block sign-off until retried or human-waived.
-* **Same-family review:** When `"requires_elephant_verification": true` (`--producer omp`), record explicit Elephant/human verification before sign-off.
-* **`implement` boundaries:** Never edit repository files in `agy` while an `implement` run is active. On `"scope_violation": true`, inspect `unexpected_paths` via `git status` and revert/remove unintended changes before retrying (unexpected Git hooks are quarantined automatically). Run `./scripts/lint.sh` and `unittest` inside `agy`'s sandbox; allow at most 2 bounded repair passes via `--failure-file`.
-* **Commit provenance:** Commits containing `implement`-authored code must credit `Model-Author: mistral/mistral-large-latest` (or actual `--model`), `Agent-Role: code-author`, and legitimate `Co-authored-by`, validated via [governance](../../rules/global-agents.md) and [the provenance validator](../../scripts/validate_provenance.py).
-* **Design 012 supersession:** [Design 011](../../docs/designs/011_omp_dispatch_cli.md)'s `AGENTS.md` privacy-marker refusal clauses (Goals, Alternative F, risks table) are retired by [design 012](../../docs/designs/012_retire_privacy_marker_gates.md) — this runner ships no marker scan, no `--allow-hosted-egress`, and no marker `health` keys, and `docs/designs/011_*` stays a frozen historical record.
+* **Payload confinement:** Every input (`--concept-file`, `--target`, `--context-file`, `--artefact`, `--bundle-dir`, `--spec`, `--failure-file`) must resolve inside `--repo` (`exit 2` outside, except `--stage5-report` / `--failure-file` under `<cache>/runs/` with matching `--trace-id` and repo hash; avoid staging scratch `.md` bundles in-repo while running `scripts/lint.py`).
+* **Summary-first:** Read bounded stdout JSON (`preview` ≤400 chars) first and open out-of-tree `report_path` files selectively; logs go to gitignored `.omp-dispatch-log.jsonl` (or cache fallback). Never paste `run_dir` or `report_path` into GitHub comments — post only redacted `preview` strings or sanitised summaries per [the review skill](../review/SKILL.md).
+* **Partial-run gate:** If `"partial": true` or any lens is `not-run-*`, block sign-off until retried or human-waived.
+* **Same-family review:** Pass `--producer omp` whenever the reviewed diff contains `omp`-authored changes; when `"requires_elephant_verification": true`, record explicit Elephant/human verification before sign-off.
+* **`implement` boundaries:** Never edit repository files in `agy` while `implement` is active. On `"scope_violation": true`, inspect `unexpected_paths` in the JSON summary first (passing `-c core.hooksPath=/dev/null -c core.fsmonitor=false` on any `git` cleanup commands if `.git-meta/*` appears) and revert/remove unintended changes before retrying. Run the repository's verification suite (e.g. `./scripts/lint.sh` and `unittest`) inside `agy`'s sandbox; allow at most 2 repair passes via `--failure-file`.
+* **Commit provenance:** Credit `Model-Author: mistral/mistral-large-latest` (or actual `--model`), `Agent-Role: code-author`, and legitimate `Co-authored-by`, validated via [governance](../../rules/global-agents.md) and [the provenance validator](../../scripts/validate_provenance.py).
+* **Design 012 supersession:** [Design 011](../../docs/designs/011_omp_dispatch_cli.md)'s `AGENTS.md` privacy-marker refusal clauses are retired by [design 012](../../docs/designs/012_retire_privacy_marker_gates.md) — no marker scan, no `--allow-hosted-egress`, and `docs/designs/011_*` stays a frozen historical record.
 
 ---
 

@@ -528,6 +528,8 @@ time.sleep(10)
 import os, signal, subprocess, sys, time
 if {repr(mode)} == "exit_on_sigterm":
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+else:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
 grand = subprocess.Popen(["sleep", "10"], start_new_session=True)
 with open({repr(str(gpid_file))}, "w") as f:
     f.write(str(grand.pid))
@@ -568,6 +570,17 @@ time.sleep(10)
                 while _pid_is_live(gpid) and time.monotonic() < deadline:
                     time.sleep(0.05)
                 self.assertFalse(_pid_is_live(gpid), f"setsid grandchild {gpid} survived in mode={mode}")
+
+        # Verify ps fallback path explicitly even when /proc is present (e.g. Linux CI).
+        orig_isdir = os.path.isdir
+        sleeper = subprocess.Popen(["sleep", "10"])
+        try:
+            with mock.patch("os.path.isdir", side_effect=lambda p: False if p == "/proc" else orig_isdir(p)):
+                found = omp_dispatch.reap_descendants(os.getpid(), kill=False)
+            self.assertIn(sleeper.pid, found)
+        finally:
+            sleeper.kill()
+            sleeper.wait()
 
     def test_signal_handler_shutdown_race_and_py38_pool_cancel(self):
         # 1. _ACTIVE_LOCK must be re-entrant (RLock) and signal handler must not block/deadlock when lock is held.
