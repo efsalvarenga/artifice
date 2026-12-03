@@ -186,6 +186,20 @@ class OmpDispatchUnitTests(unittest.TestCase):
         unlinked = omp_dispatch.sanitise_text("/prefix/var/h/egm", home="/var/h")
         self.assertEqual(unlinked, "/prefix/var/h/egm")
 
+        # Case-insensitive / localhost file URIs, double slashes, and trailing punctuation/emphasis.
+        edge = omp_dispatch.sanitise_text(
+            "See FILE:///Users/alice/a.py and file://localhost/Users/bob/b.py "
+            "and CONVERSATION://abc and //Users/carol/c.py and "
+            "Failed in /custom/home. **/custom/home** /Users/Estevao.alvarenga.",
+            home="/custom/home",
+        )
+        for forbidden in ("FILE://", "file://", "CONVERSATION://", "localhost~", "/Users/", "/custom/home"):
+            self.assertNotIn(forbidden, edge)
+        self.assertIn("~/a.py", edge)
+        self.assertIn("~/b.py", edge)
+        self.assertIn("~/c.py", edge)
+        self.assertIn("Failed in ~. **~** ~.", edge)
+
     def test_brainstorm_happy_path_and_bounded_stdout(self):
         egm = _make_fake_egm(self.root)
         repo = _make_fake_git_repo(self.root)
@@ -318,7 +332,7 @@ print("Reviewed OK")
         s6_prompt = (run_dir / "prompt_s6_egm-comprehension.md").read_text(encoding="utf-8")
         self.assertNotIn("SECRET_GOLDFISH_CONTEXT_TOKEN", s6_prompt)
         self.assertIn(
-            "Self-Containment Rule: Evaluate TargetFile excerpts strictly on their own; do NOT call read, grep, or glob tools.",
+            "Self-Containment Rule: Evaluate TargetFile on its own; do NOT read, grep, or glob any path outside TargetFile (design.md).",
             s6_prompt,
         )
         for p_name in ("prompt_s5_egm-zoom-out.md", "prompt_s7_egm-design.md", "prompt_s8_egm-zoom-out.md", "prompt_s9_egm-codebase-details.md"):
@@ -582,6 +596,42 @@ time.sleep(10)
             sleeper.kill()
             sleeper.wait()
 
+        # Leader exits 0 on SIGTERM after spawning a SIGTERM-ignoring same-PGID child -> SIGKILL still reaps PGID.
+        same_pgid_file = self.root / "same_pgid_child.txt"
+        fake_omp_same_pgid = _write_fake_omp(
+            self.root / "fake_omp_same_pgid",
+            f"""
+import signal, subprocess, sys, time
+def _on_term(*_):
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)"]
+    )
+    with open({repr(str(same_pgid_file))}, "w") as fh:
+        fh.write(str(child.pid))
+    sys.exit(0)
+signal.signal(signal.SIGTERM, _on_term)
+time.sleep(30)
+""",
+        )
+        with mock.patch.object(omp_dispatch, "KILL_GRACE_S", 0.3):
+            rc_sp, _, _, _ = omp_dispatch.run_omp_once(
+                omp_bin=str(fake_omp_same_pgid),
+                key="same_pgid",
+                prompt="hello",
+                run_dir=run_dir,
+                repo_root=repo,
+                model=omp_dispatch.DEFAULT_MODEL,
+                thinking=omp_dispatch.DEFAULT_THINKING,
+                tools=omp_dispatch.REVIEW_TOOLS,
+                timeout_s=1,
+            )
+        self.assertEqual(rc_sp, 124)
+        sp_pid = int(same_pgid_file.read_text(encoding="utf-8"))
+        deadline = time.monotonic() + 1.0
+        while _pid_is_live(sp_pid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(_pid_is_live(sp_pid), f"same-PGID child {sp_pid} survived leader SIGTERM exit")
+
     def test_signal_handler_shutdown_race_and_py38_pool_cancel(self):
         # 1. _ACTIVE_LOCK must be re-entrant (RLock) and signal handler must not block/deadlock when lock is held.
         self.assertEqual(type(omp_dispatch._ACTIVE_LOCK), type(threading.RLock()))
@@ -595,6 +645,8 @@ time.sleep(10)
                     self.assertEqual(ctx.exception.code, 128 + signal.SIGTERM)
                     kill_spy.assert_not_called()
             self.assertTrue(omp_dispatch._SHUTDOWN_EVENT.is_set())
+            # Duplicate signal while _SHUTDOWN_EVENT is already set must be idempotent (no second SystemExit).
+            self.assertIsNone(handler(signal.SIGINT, None))
 
             # 2. Pre-set _SHUTDOWN_EVENT aborts run_omp_once and run_lens_with_retry with InterruptedError before spawn.
             repo = _make_fake_git_repo(self.root, name="shutdown_repo")
@@ -745,6 +797,12 @@ sys.exit(1)
         outside.write_text("x = 1\n", encoding="utf-8")
         link_escape = repo / "escape_link.py"
         link_escape.symlink_to(outside)
+        in_repo_real = repo / "real_mod.py"
+        in_repo_real.write_text("y = 2\n", encoding="utf-8")
+        in_repo_link = repo / "in_repo_link.py"
+        in_repo_link.symlink_to(in_repo_real)
+        in_repo_dir_link = repo / "dir_link"
+        in_repo_dir_link.symlink_to(repo / "src_dir")
 
         spawn_marker = self.root / "spawned"
         fake_omp = _write_fake_omp(
@@ -756,6 +814,8 @@ sys.exit(1)
             "../outside.py",
             "/tmp/outside.py",
             "escape_link.py",
+            "in_repo_link.py",
+            "dir_link",
             ".git/config",
             ".GIT/config",
             "sub/.Git/hooks/pre-commit",
@@ -839,7 +899,7 @@ sys.exit(1)
                 pass
             fh1.close()
 
-        # Mid-run lockfile unlink inside cmd_implement aborts with exit 2 ("lockfile_contended").
+        # Mid-run lockfile unlink combined with an undeclared edit exits 2 AND preserves scope_violation evidence.
         (repo / "spec.md").write_text("# Spec\n", encoding="utf-8")
         fake_omp_unlink = _write_fake_omp(
             self.root / "fake_omp_unlink_lock",
@@ -848,6 +908,7 @@ from pathlib import Path
 Path({repr(str(lock_path))}).unlink()
 Path("src/app.py").parent.mkdir(parents=True, exist_ok=True)
 Path("src/app.py").write_text("ok\\n")
+Path("README.md").write_text("undeclared-under-unlinked-lock\\n")
 print("Done")
 """,
         )
@@ -863,6 +924,9 @@ print("Done")
         self.assertEqual(mid_json["error"], "lockfile_contended")
         self.assertEqual(mid_json["producer"], "omp")
         self.assertTrue(mid_json["requires_elephant_verification"])
+        self.assertTrue(mid_json["scope_violation"])
+        self.assertIn("README.md", mid_json["unexpected_paths"])
+        self.assertTrue(Path(mid_json["run_dir"], "summary.json").is_file())
 
     def test_implement_tools_no_bash_and_post_run_scope_violation(self):
         self.assertFalse(hasattr(omp_dispatch, "_quarantine_unexpected_hooks"))
@@ -1089,15 +1153,42 @@ sys.exit(1)
         self.assertEqual(rc_bad_tid, 2)
         self.assertNotIn("/Users/alice", out_bad_tid)
 
-        # Relative --omp-bin ./fake_omp resolves to abspath before Popen(cwd=repo_root).
+        # Relative --omp-bin ./fake_omp AND relative PATH entry both resolve to abspath.
+        rel_bin_dir = self.root / "relbin"
+        rel_bin_dir.mkdir()
+        _write_fake_omp(rel_bin_dir / "omp", "print('omp/18.22.0')\n")
         cwd_before = os.getcwd()
         try:
             os.chdir(str(self.root))
             resolved_rel = omp_dispatch.resolve_omp_bin("./fake_omp")
             self.assertIsNotNone(resolved_rel)
             self.assertTrue(os.path.isabs(resolved_rel))
+            with mock.patch.dict(os.environ, {"PATH": "relbin"}):
+                resolved_which = omp_dispatch.resolve_omp_bin(None)
+                self.assertIsNotNone(resolved_which)
+                self.assertTrue(os.path.isabs(resolved_which))
         finally:
             os.chdir(cwd_before)
+
+        # Broken-shebang executable fails execve cleanly: JSON emitted and missing persona (exit 2) beats execve (exit 1).
+        broken_omp = self.root / "broken_shebang_omp"
+        broken_omp.write_text("#!/nonexistent/interpreter/for/omp\n", encoding="utf-8")
+        broken_omp.chmod(0o755)
+        rc_exec_1, out_exec_1, _ = self._run_cli([
+            "health", "--omp-bin", str(broken_omp), "--egm-dir", str(egm),
+        ])
+        self.assertEqual(rc_exec_1, 1)
+        self.assertEqual(json.loads(out_exec_1)["error"], "omp_version_exec_error")
+
+        bad_egm = self.root / "bad_egm_no_manifest"
+        bad_egm.mkdir()
+        rc_bad_manifest, out_bad_manifest, _ = self._run_cli([
+            "health", "--omp-bin", str(broken_omp), "--egm-dir", str(bad_egm),
+        ])
+        self.assertEqual(rc_bad_manifest, 2)
+        bad_m_json = json.loads(out_bad_manifest)
+        self.assertEqual(bad_m_json["error"], "invalid_egm_plugin")
+        self.assertIn("plugin.json", bad_m_json["detail"])
 
         rc_ok, out_ok, _ = self._run_cli([
             "health", "--repo", str(repo), "--omp-bin", str(fake_omp), "--egm-dir", str(egm),
@@ -1308,12 +1399,24 @@ time.sleep(10)
         ])
         self.assertEqual(rc_s8_ok, 0)
 
-        # Different trace_id rejected.
-        rc_wrong_trace, _, _ = self._run_cli([
+        # Different trace_id rejected with specific cached-run message AND preserves repo_root_hash.
+        rc_wrong_trace, out_wrong_trace, _ = self._run_cli([
             "egm-review", "--repo", str(repo_a), "--target", str(design_a), "--stage", "8",
             "--stage5-report", s5_report, "--trace-id", "other-trace", "--egm-dir", str(egm), "--omp-bin", str(fake_omp),
         ])
         self.assertEqual(rc_wrong_trace, 2)
+        wrong_json = json.loads(out_wrong_trace)
+        self.assertIn("--trace-id", wrong_json["detail"])
+        self.assertEqual(wrong_json["repo_root_hash"], omp_dispatch.repo_hash(repo_a))
+
+        # Empty in-repo --stage5-report rejected with exit 2.
+        empty_s5 = repo_a / "empty_s5.md"
+        empty_s5.write_text("   \n", encoding="utf-8")
+        rc_empty_s5, _, _ = self._run_cli([
+            "egm-review", "--repo", str(repo_a), "--target", str(design_a), "--stage", "8",
+            "--stage5-report", str(empty_s5), "--egm-dir", str(egm), "--omp-bin", str(fake_omp),
+        ])
+        self.assertEqual(rc_empty_s5, 2)
 
         # Cross-repo same trace_id rejected.
         design_b = repo_b / "design.md"
@@ -1323,6 +1426,103 @@ time.sleep(10)
             "--stage5-report", s5_report, "--trace-id", "shared-trace", "--egm-dir", str(egm), "--omp-bin", str(fake_omp),
         ])
         self.assertEqual(rc_cross_repo, 2)
+
+    def test_git_worktree_root_and_custom_hooks_isolation(self):
+        outer_repo = _make_fake_git_repo(self.root, name="outer_dotfiles")
+        subdir = outer_repo / "subpkg"
+        subdir.mkdir()
+        (subdir / "spec.md").write_text("# Sub Spec\n", encoding="utf-8")
+        spawn_marker = self.root / "subdir_spawned"
+        fake_omp = _write_fake_omp(
+            self.root / "fake_omp_sub",
+            f"open({repr(str(spawn_marker))}, 'w').write('1')\nprint('ok')\n",
+        )
+
+        # 1. Subdirectory --repo on implement fails pre-flight with exit 2 before spawn.
+        rc_sub, out_sub, _ = self._run_cli([
+            "implement", "--repo", str(subdir), "--spec", str(subdir / "spec.md"),
+            "--target-file", "app.py", "--omp-bin", str(fake_omp),
+        ])
+        self.assertEqual(rc_sub, 2)
+        self.assertIn("root", json.loads(out_sub)["detail"].lower())
+        self.assertFalse(spawn_marker.exists())
+
+        # 2. Non-Git --egm-dir and subdirectory log path beneath outer Git repo do NOT inherit outer repo.
+        nested_egm = _make_fake_egm(outer_repo, version="0.1.1", init_git=False)
+        rc_h, out_h, _ = self._run_cli([
+            "health", "--omp-bin", str(fake_omp), "--egm-dir", str(nested_egm),
+        ])
+        self.assertEqual(rc_h, 0)
+        h_json = json.loads(out_h)
+        self.assertIsNone(h_json["egm"]["commit"])
+        self.assertTrue(any("not a Git repository" in w for w in h_json["egm"]["warnings"]))
+
+        cache_root = omp_dispatch.resolve_cache_root()
+        self.assertEqual(
+            omp_dispatch.resolve_log_path(subdir, cache_root),
+            cache_root / "omp-dispatch-log.jsonl",
+        )
+
+        # 3. _audit_git_env strips hostile GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE.
+        with mock.patch.dict(os.environ, {"GIT_DIR": "/bogus", "GIT_WORK_TREE": "/bogus", "GIT_INDEX_FILE": "/bogus"}):
+            audit_env = omp_dispatch._audit_git_env()
+            self.assertNotIn("GIT_DIR", audit_env)
+            self.assertNotIn("GIT_WORK_TREE", audit_env)
+            self.assertEqual(audit_env["GIT_OPTIONAL_LOCKS"], "0")
+            self.assertTrue(omp_dispatch._is_git_worktree_root(outer_repo))
+            self.assertFalse(omp_dispatch._is_git_worktree_root(subdir))
+
+        # 4. Symlinked .git/hooks dir AND pre-configured in-repo core.hooksPath (.githooks) are both audited.
+        sym_hooks_repo = _make_fake_git_repo(self.root, name="sym_hooks_repo")
+        (sym_hooks_repo / "spec.md").write_text("# Spec\n", encoding="utf-8")
+        real_hooks_target = self.root / "shared_hooks"
+        real_hooks_target.mkdir()
+        shutil.rmtree(sym_hooks_repo / ".git" / "hooks")
+        (sym_hooks_repo / ".git" / "hooks").symlink_to(real_hooks_target)
+        fake_plant_sym_hook = _write_fake_omp(
+            self.root / "fake_plant_sym_hook",
+            f"""
+from pathlib import Path
+Path("src/app.py").parent.mkdir(parents=True, exist_ok=True)
+Path("src/app.py").write_text("ok\\n")
+Path({repr(str(real_hooks_target / "post-checkout"))}).write_text("#!/bin/sh\\n")
+print("Done")
+""",
+        )
+        rc_sh, out_sh, _ = self._run_cli([
+            "implement", "--repo", str(sym_hooks_repo), "--spec", str(sym_hooks_repo / "spec.md"),
+            "--target-file", "src/app.py", "--omp-bin", str(fake_plant_sym_hook),
+        ])
+        self.assertEqual(rc_sh, 1)
+        sh_json = json.loads(out_sh)
+        self.assertTrue(sh_json["scope_violation"])
+        self.assertIn(".git-meta/hooks/post-checkout", sh_json["unexpected_paths"])
+
+        custom_hooks_repo = _make_fake_git_repo(self.root, name="custom_hooks_repo")
+        (custom_hooks_repo / "spec.md").write_text("# Spec\n", encoding="utf-8")
+        (custom_hooks_repo / ".githooks").mkdir()
+        (custom_hooks_repo / ".gitignore").write_text(".omp-dispatch-log.jsonl\n.githooks/\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(custom_hooks_repo), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(custom_hooks_repo), "commit", "-q", "-m", "githooks"], check=True)
+        subprocess.run(["git", "-C", str(custom_hooks_repo), "config", "core.hooksPath", ".githooks"], check=True)
+        fake_plant_custom_hook = _write_fake_omp(
+            self.root / "fake_plant_custom_hook",
+            """
+from pathlib import Path
+Path("src/app.py").parent.mkdir(parents=True, exist_ok=True)
+Path("src/app.py").write_text("ok\\n")
+Path(".githooks/pre-push").write_text("#!/bin/sh\\n")
+print("Done")
+""",
+        )
+        rc_ch, out_ch, _ = self._run_cli([
+            "implement", "--repo", str(custom_hooks_repo), "--spec", str(custom_hooks_repo / "spec.md"),
+            "--target-file", "src/app.py", "--omp-bin", str(fake_plant_custom_hook),
+        ])
+        self.assertEqual(rc_ch, 1)
+        ch_json = json.loads(out_ch)
+        self.assertTrue(ch_json["scope_violation"])
+        self.assertTrue(any("pre-push" in p for p in ch_json["unexpected_paths"]))
 
     def test_parse_line_range_validation(self):
         for bad in ("0-5", "5-3", "1-999999", "abc-def", "1-", ""):
