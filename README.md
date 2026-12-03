@@ -95,7 +95,7 @@ Delivery workflow: pick up an issue (`gh issue view <N>`) → implement against 
 ### 4. `omp-dispatch`
 
 * **Trigger:** `/omp-dispatch <brainstorm|egm-review|occam-review|implement|health> [args]`
-* **Role:** [Headless `omp` CLI offload](skills/omp-dispatch/SKILL.md) for `agy` — dispatches bounded EGM brainstorm Step 2, EGM review Stages 5–9, 4-lens zero-context Occam reviews, and bash-free spec implementation to Mistral via `omp` (design 011, issue #65).
+* **Role:** [Headless `omp` (`oh-my-pi`) CLI offload](skills/omp-dispatch/SKILL.md) for Google Antigravity (`agy`) — dispatches bounded [Elephant-Goldfish Model (EGM)](#external-prerequisites-upstream-egm) brainstorm Step 2, EGM review Stages 5–9, 4-lens zero-context Occam PR reviews ([skills/review/SKILL.md](skills/review/SKILL.md)), and bash-free spec implementation to Mistral via `omp` ([design 011](docs/designs/011_omp_dispatch_cli.md), issue #65).
 
 ## Core Scripts & Verification
 

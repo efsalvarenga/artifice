@@ -119,6 +119,7 @@ OCCAM_LENSES: List[Tuple[str, str]] = [
 
 _ACTIVE_LOCK = threading.Lock()
 _ACTIVE_PGIDS: Set[int] = set()
+_SHUTDOWN_EVENT = threading.Event()
 _LOG_LOCK = threading.Lock()
 _FRONTMATTER_RE = re.compile(r"\A---\r?\n.*?\r?\n---(?:\r?\n|\Z)", re.DOTALL)
 _RETRY_AFTER_RE = re.compile(r"Retry-After:\s*(\d+)", re.IGNORECASE)
@@ -508,13 +509,17 @@ def _parse_porcelain_z(payload: bytes) -> List[str]:
     return paths
 
 
+def _require_git_work_tree(repo_root: Path) -> None:
+    inside = _run_audit_git(repo_root, ["rev-parse", "--is-inside-work-tree"])
+    if inside.returncode != 0 or inside.stdout.decode("utf-8", errors="replace").strip() != "true":
+        raise ValueError(f"Not inside a Git working tree: {repo_root}")
+
+
 def snapshot_worktree_state(
     repo_root: Path,
 ) -> Dict[str, Union[Tuple[int, int], str]]:
     """Snapshot git status --ignored, HEAD, and resolved Git config/hooks metadata."""
-    inside = _run_audit_git(repo_root, ["rev-parse", "--is-inside-work-tree"])
-    if inside.returncode != 0 or inside.stdout.decode("utf-8", errors="replace").strip() != "true":
-        raise ValueError(f"Not inside a Git working tree: {repo_root}")
+    _require_git_work_tree(repo_root)
 
     state: Dict[str, Union[Tuple[int, int], str]] = {}
 
@@ -579,6 +584,32 @@ def audit_scope(
                     unexpected.add(key)
 
     return sorted(unexpected)
+
+
+def _quarantine_unexpected_hooks(repo_root: Path, unexpected: List[str]) -> None:
+    hook_rels = [
+        item[len(".git-meta/hooks/"):]
+        for item in unexpected
+        if item.startswith(".git-meta/hooks/")
+    ]
+    if not hook_rels:
+        return
+    git_path_proc = _run_audit_git(repo_root, ["rev-parse", "--git-path", "hooks"], mask_hooks=False)
+    if git_path_proc.returncode != 0:
+        return
+    raw_hooks = git_path_proc.stdout.decode("utf-8", errors="replace").strip()
+    hooks_dir = Path(os.path.realpath(str(Path(raw_hooks) if os.path.isabs(raw_hooks) else (repo_root / raw_hooks))))
+    for rel in hook_rels:
+        hook_path = hooks_dir / rel
+        if not os.path.lexists(hook_path):
+            continue
+        try:
+            if not os.path.islink(hook_path):
+                os.chmod(hook_path, 0o000)
+            quarantined = hook_path.with_name(hook_path.name + ".quarantined")
+            os.replace(hook_path, quarantined)
+        except OSError:
+            pass
 
 
 def _read_proc_ppid(pid: int) -> Optional[int]:
@@ -803,7 +834,12 @@ def run_lens_with_retry(
             succeeded = True
             break
         if attempt == 1:
-            sleep_fn(_retry_backoff_seconds(stderr))
+            delay = _retry_backoff_seconds(stderr)
+            if sleep_fn is time.sleep:
+                if _SHUTDOWN_EVENT.wait(timeout=delay):
+                    raise InterruptedError("Shutdown requested during retry backoff")
+            else:
+                sleep_fn(delay)
 
     report_path_str: Optional[str] = None
     if succeeded or last_stdout.strip():
@@ -926,8 +962,10 @@ def _create_run_dir(
 ) -> Path:
     if out_dir_opt is not None:
         run_dir = validate_out_dir(out_dir_opt, repo_root)
+        existed = run_dir.exists()
         run_dir.mkdir(parents=True, exist_ok=True)
-        os.chmod(run_dir, 0o700)
+        if not existed:
+            os.chmod(run_dir, 0o700)
         return run_dir
     runs_dir = cache_root / "runs"
     runs_dir.mkdir(parents=True, exist_ok=True)
@@ -1002,7 +1040,7 @@ def _error_envelope(
     }
 
 
-def _validate_common_args(args: argparse.Namespace) -> Tuple[Path, str, int, Path, Path, Optional[str], Path]:
+def _validate_common_args(args: argparse.Namespace) -> Tuple[Path, str, int, Path, Path, Optional[str]]:
     repo_root = Path(os.path.realpath(args.repo))
     if not repo_root.is_dir():
         raise ValueError(f"Repository path does not exist: {args.repo}")
@@ -1020,7 +1058,7 @@ def _validate_common_args(args: argparse.Namespace) -> Tuple[Path, str, int, Pat
     if egm_dir != default_egm:
         sys.stderr.write(f"warning: using --egm-dir override {egm_dir}\n")
     omp_bin = resolve_omp_bin(args.omp_bin)
-    return repo_root, trace_id, max_runs, cache_root, egm_dir, omp_bin, default_egm
+    return repo_root, trace_id, max_runs, cache_root, egm_dir, omp_bin
 
 
 def _run_parallel_tasks(
@@ -1036,36 +1074,41 @@ def _run_parallel_tasks(
 ) -> List[Dict[str, Any]]:
     """Run (key, stage, lens_name, prompt) tasks via ThreadPoolExecutor preserving order."""
     ordered: Dict[int, Dict[str, Any]] = {}
-    with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        future_map = {
-            pool.submit(
-                run_lens_with_retry,
-                omp_bin,
-                key,
-                stage,
-                prompt,
-                run_dir,
-                repo_root,
-                model,
-                thinking,
-                tools,
-                timeout_s,
-                None,
-                DEFAULT_INSTRUCTION,
-                time.sleep,
-                lens_name,
-            ): idx
-            for idx, (key, stage, lens_name, prompt) in enumerate(tasks)
-        }
+    pool = ThreadPoolExecutor(max_workers=max_workers)
+    future_map = {
+        pool.submit(
+            run_lens_with_retry,
+            omp_bin,
+            key,
+            stage,
+            prompt,
+            run_dir,
+            repo_root,
+            model,
+            thinking,
+            tools,
+            timeout_s,
+            None,
+            DEFAULT_INSTRUCTION,
+            time.sleep,
+            lens_name,
+        ): idx
+        for idx, (key, stage, lens_name, prompt) in enumerate(tasks)
+    }
+    try:
         for fut in as_completed(future_map):
             ordered[future_map[fut]] = fut.result()
+    except BaseException:
+        pool.shutdown(wait=False, cancel_futures=True)
+        raise
+    pool.shutdown(wait=True)
     return [ordered[i] for i in range(len(tasks))]
 
 
 def cmd_brainstorm(args: argparse.Namespace) -> int:
     """Execute the 7-lens egm-brainstorm Step 2 workload."""
     try:
-        repo_root, trace_id, max_runs, cache_root, egm_dir, omp_bin, _ = _validate_common_args(args)
+        repo_root, trace_id, max_runs, cache_root, egm_dir, omp_bin = _validate_common_args(args)
         r_hash = repo_hash(repo_root)
         concept_paths = validate_payload_paths(repo_root, [args.concept_file])
         concept_path = concept_paths[0]
@@ -1136,7 +1179,7 @@ def _stage_list_for_arg(stage_arg: str) -> List[int]:
 def cmd_egm_review(args: argparse.Namespace) -> int:
     """Execute egm-review Stages 5-9 (single stage or sequential 5-9 batch)."""
     try:
-        repo_root, trace_id, max_runs, cache_root, egm_dir, omp_bin, _ = _validate_common_args(args)
+        repo_root, trace_id, max_runs, cache_root, egm_dir, omp_bin = _validate_common_args(args)
         r_hash = repo_hash(repo_root)
         stages = _stage_list_for_arg(args.stage)
 
@@ -1337,7 +1380,7 @@ def cmd_egm_review(args: argparse.Namespace) -> int:
 def cmd_occam_review(args: argparse.Namespace) -> int:
     """Execute the 4-lens zero-context PR/code review offload."""
     try:
-        repo_root, trace_id, max_runs, cache_root, egm_dir, omp_bin, _ = _validate_common_args(args)
+        repo_root, trace_id, max_runs, cache_root, egm_dir, omp_bin = _validate_common_args(args)
         r_hash = repo_hash(repo_root)
         raw_artefacts = list(args.artefact or [])
         artefact_paths = validate_payload_paths(repo_root, raw_artefacts)
@@ -1431,7 +1474,7 @@ def cmd_occam_review(args: argparse.Namespace) -> int:
 def cmd_implement(args: argparse.Namespace) -> int:
     """Execute spec-driven code implementation without bash under repo lock + scope audit."""
     try:
-        repo_root, trace_id, max_runs, cache_root, _, omp_bin, _ = _validate_common_args(args)
+        repo_root, trace_id, max_runs, cache_root, _, omp_bin = _validate_common_args(args)
         r_hash = repo_hash(repo_root)
         spec_path = validate_payload_paths(repo_root, [args.spec])[0]
         if not spec_path.is_file():
@@ -1449,7 +1492,7 @@ def cmd_implement(args: argparse.Namespace) -> int:
                 raise ValueError(f"--failure-file is not a readable file: {args.failure_file}")
             failure_text = failure_path.read_text(encoding="utf-8")
 
-        before = snapshot_worktree_state(repo_root)
+        _require_git_work_tree(repo_root)
     except (ValueError, OSError, UnicodeDecodeError) as exc:
         _emit_summary(_error_envelope("implement", "invalid_args", str(exc), getattr(args, "trace_id", None)))
         return 2
@@ -1468,81 +1511,88 @@ def cmd_implement(args: argparse.Namespace) -> int:
     started = time.monotonic()
     run_dir: Optional[Path] = None
     try:
-        if not verify_lock_intact(lock_fh, lock_path):
-            _emit_summary(_error_envelope("implement", "lockfile_contended", "lockfile inode changed before spawn", trace_id, repo_root))
-            return 2
+        try:
+            if not verify_lock_intact(lock_fh, lock_path):
+                _emit_summary(_error_envelope("implement", "lockfile_contended", "lockfile inode changed before spawn", trace_id, repo_root))
+                return 2
 
-        run_dir = _create_run_dir(
-            Path(args.out_dir) if args.out_dir else None, cache_root, repo_root, trace_id, max_runs
-        )
+            before = snapshot_worktree_state(repo_root)
+            run_dir = _create_run_dir(
+                Path(args.out_dir) if args.out_dir else None, cache_root, repo_root, trace_id, max_runs
+            )
 
-        real_repo = os.path.realpath(str(repo_root))
-        rel_spec = os.path.relpath(str(spec_path), real_repo)
-        allowed_rel = {os.path.relpath(str(p), real_repo) for p in target_paths}
-        log_path = resolve_log_path(repo_root, cache_root)
-        if log_path == repo_root / ".omp-dispatch-log.jsonl":
-            allowed_rel.add(".omp-dispatch-log.jsonl")
+            real_repo = os.path.realpath(str(repo_root))
+            rel_spec = os.path.relpath(str(spec_path), real_repo)
+            allowed_rel = {os.path.relpath(str(p), real_repo) for p in target_paths}
+            log_path = resolve_log_path(repo_root, cache_root)
+            if log_path == repo_root / ".omp-dispatch-log.jsonl":
+                allowed_rel.add(".omp-dispatch-log.jsonl")
 
-        target_list = "\n".join(f"- {p}" for p in sorted(allowed_rel - {".omp-dispatch-log.jsonl"}))
-        payload_parts = [
-            f"## Approved Specification ({rel_spec})\n\n{spec_text.strip()}",
-            f"## Declared Target Files (edit/write ONLY these paths)\n\n{target_list}",
-        ]
-        if failure_text is not None:
-            payload_parts.append(f"## Prior Verification Failure Trace\n\n{failure_text.strip()}")
+            target_list = "\n".join(f"- {p}" for p in sorted(allowed_rel - {".omp-dispatch-log.jsonl"}))
+            payload_parts = [
+                f"## Approved Specification ({rel_spec})\n\n{spec_text.strip()}",
+                f"## Declared Target Files (edit/write ONLY these paths)\n\n{target_list}",
+            ]
+            if failure_text is not None:
+                payload_parts.append(f"## Prior Verification Failure Trace\n\n{failure_text.strip()}")
 
-        prompt = _assemble_prompt(
-            persona_text=None,
-            standard_text=None,
-            metadata_lines=[
-                "Mode: IMPLEMENT",
-                f"trace_id: {trace_id}",
-                f"Specification: {rel_spec}",
-            ],
-            payload_section="\n\n".join(payload_parts),
-        )
+            prompt = _assemble_prompt(
+                persona_text=None,
+                standard_text=None,
+                metadata_lines=[
+                    "Mode: IMPLEMENT",
+                    f"trace_id: {trace_id}",
+                    f"Specification: {rel_spec}",
+                ],
+                payload_section="\n\n".join(payload_parts),
+            )
 
-        result = run_lens_with_retry(
-            omp_bin=omp_bin,
-            key="implement",
-            stage=None,
-            prompt=prompt,
-            run_dir=run_dir,
-            repo_root=repo_root,
-            model=args.model,
-            thinking=args.thinking,
-            tools=IMPLEMENT_TOOLS,
-            timeout_s=args.timeout,
-            approval_mode="write",
-            lens_name="implement",
-        )
-        after = snapshot_worktree_state(repo_root)
-        unexpected = audit_scope(repo_root, before, after, allowed_rel)
+            result = run_lens_with_retry(
+                omp_bin=omp_bin,
+                key="implement",
+                stage=None,
+                prompt=prompt,
+                run_dir=run_dir,
+                repo_root=repo_root,
+                model=args.model,
+                thinking=args.thinking,
+                tools=IMPLEMENT_TOOLS,
+                timeout_s=args.timeout,
+                approval_mode="write",
+                lens_name="implement",
+            )
+            after = snapshot_worktree_state(repo_root)
+            unexpected = audit_scope(repo_root, before, after, allowed_rel)
+            if unexpected:
+                _quarantine_unexpected_hooks(repo_root, unexpected)
 
-        if not verify_lock_intact(lock_fh, lock_path):
-            _emit_summary(_error_envelope("implement", "lockfile_contended", "lockfile inode changed before release", trace_id, repo_root))
-            return 2
+            if not verify_lock_intact(lock_fh, lock_path):
+                _emit_summary(_error_envelope("implement", "lockfile_contended", "lockfile inode changed before release", trace_id, repo_root))
+                return 2
 
-        scope_violation = bool(unexpected)
-        results = [result]
-        partial = result["status"] not in ("ok", "retried-ok")
-        summary = {
-            "workload": "implement",
-            "trace_id": trace_id,
-            "repo_root_hash": r_hash,
-            "producer": "omp",
-            "requires_elephant_verification": True,
-            "model": args.model,
-            "thinking": args.thinking,
-            "partial": partial,
-            "scope_violation": scope_violation,
-            "unexpected_paths": unexpected,
-            "run_dir": str(run_dir),
-            "total_elapsed_s": round(time.monotonic() - started, 3),
-            "results": results,
-        }
-        _emit_summary(summary, run_dir=run_dir, log_path=log_path)
-        return _classify_exit_code(results, scope_violation=scope_violation)
+            scope_violation = bool(unexpected)
+            results = [result]
+            partial = result["status"] not in ("ok", "retried-ok")
+            summary = {
+                "workload": "implement",
+                "trace_id": trace_id,
+                "repo_root_hash": r_hash,
+                "producer": "omp",
+                "requires_elephant_verification": True,
+                "model": args.model,
+                "thinking": args.thinking,
+                "partial": partial,
+                "scope_violation": scope_violation,
+                "unexpected_paths": unexpected,
+                "run_dir": str(run_dir),
+                "total_elapsed_s": round(time.monotonic() - started, 3),
+                "results": results,
+            }
+            _emit_summary(summary, run_dir=run_dir, log_path=log_path)
+            return _classify_exit_code(results, scope_violation=scope_violation)
+        except (ValueError, OSError, UnicodeDecodeError) as exc:
+            _emit_summary(_error_envelope("implement", "runtime_error", str(exc), trace_id, repo_root))
+            return 1
     finally:
         try:
             fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
@@ -1576,6 +1626,8 @@ def cmd_health(args: argparse.Namespace) -> int:
         return 127
 
     omp_version: Optional[str] = None
+    ver_timed_out = False
+    ver_rc = 0
     try:
         env = dict(os.environ)
         env["PATH"] = _augmented_path()
@@ -1591,16 +1643,7 @@ def cmd_health(args: argparse.Namespace) -> int:
         omp_version = (ver_proc.stdout or ver_proc.stderr or "").strip() or None
         ver_rc = ver_proc.returncode
     except subprocess.TimeoutExpired:
-        payload = {
-            "workload": "health",
-            "omp_bin": omp_bin,
-            "omp_version": None,
-            "egm": {"dir": str(egm_dir), "version": None, "commit": None, "drift": False, "warnings": []},
-            "personas_missing": [],
-            "error": "omp_version_timeout",
-        }
-        sys.stdout.write(json.dumps(payload, separators=(",", ":")) + "\n")
-        return 124
+        ver_timed_out = True
 
     warnings: List[str] = []
     drift = False
@@ -1627,15 +1670,9 @@ def cmd_health(args: argparse.Namespace) -> int:
         except (OSError, ValueError, UnicodeDecodeError) as exc:
             config_error = f"Invalid EGM plugin.json: {exc}"
 
-    git_proc = subprocess.run(
-        ["git", "-C", str(egm_dir), "rev-parse", "HEAD"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        check=False,
-    )
+    git_proc = _run_audit_git(egm_dir, ["rev-parse", "HEAD"], mask_hooks=False)
     if git_proc.returncode == 0:
-        egm_commit = git_proc.stdout.strip()
+        egm_commit = git_proc.stdout.decode("utf-8", errors="replace").strip()
         if not egm_commit.startswith(EGM_BASELINE_COMMIT):
             drift = True
             warnings.append(
@@ -1665,10 +1702,19 @@ def cmd_health(args: argparse.Namespace) -> int:
             missing.append(str(path.relative_to(egm_dir)))
 
     exit_code = 0
-    if config_error is not None or missing:
+    error_str: Optional[str] = None
+    if config_error is not None:
         exit_code = 2
+        error_str = config_error
+    elif missing:
+        exit_code = 2
+        error_str = "missing_personas"
+    elif ver_timed_out:
+        exit_code = 124
+        error_str = "omp_version_timeout"
     elif ver_rc != 0:
         exit_code = 1
+        error_str = f"omp_version_exit_{ver_rc}"
 
     payload = {
         "workload": "health",
@@ -1682,7 +1728,7 @@ def cmd_health(args: argparse.Namespace) -> int:
             "warnings": warnings,
         },
         "personas_missing": missing,
-        "error": config_error or ("missing_personas" if missing else (None if ver_rc == 0 else f"omp_version_exit_{ver_rc}")),
+        "error": error_str,
     }
     sys.stdout.write(json.dumps(_sanitise_value(payload), separators=(",", ":")) + "\n")
     sys.stdout.flush()
@@ -1775,8 +1821,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _install_signal_handlers() -> Dict[int, Any]:
     previous: Dict[int, Any] = {}
+    _SHUTDOWN_EVENT.clear()
 
     def _handle(signum: int, _frame: Any) -> None:
+        _SHUTDOWN_EVENT.set()
         with _ACTIVE_LOCK:
             pids = list(_ACTIVE_PGIDS)
         for pid in pids:

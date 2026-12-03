@@ -720,8 +720,18 @@ print("Done")
                 v_json = json.loads(out_v)
                 self.assertTrue(v_json["scope_violation"])
                 self.assertIn(expected_key, v_json["unexpected_paths"])
-                # Dirty worktree is intentionally retained for inspection.
+                # Dirty worktree is intentionally retained for inspection; planted hooks are quarantined.
                 self.assertTrue((viol_repo / "src/app.py").exists() or (viol_repo / "src/app.py").is_symlink())
+                if mode == "hook":
+                    hooks_dir = Path(subprocess.check_output(
+                        ["git", "-C", str(viol_repo), "rev-parse", "--git-path", "hooks"], text=True
+                    ).strip())
+                    if not hooks_dir.is_absolute():
+                        hooks_dir = viol_repo / hooks_dir
+                    self.assertFalse((hooks_dir / "pre-commit").exists())
+                    q_hook = hooks_dir / "pre-commit.quarantined"
+                    self.assertTrue(q_hook.is_file())
+                    self.assertEqual(stat.S_IMODE(q_hook.stat().st_mode), 0o000)
 
     def test_missing_omp_binary_exits_127_and_health_checks_egm(self):
         egm = _make_fake_egm(self.root, version="0.1.1", init_git=True)
@@ -749,13 +759,19 @@ print("Done")
         self.assertNotIn("privacy_markers", h)
         self.assertNotIn("egm_dir_markers", h)
 
-        # Missing persona exits 2.
+        # Missing persona exits 2 even if omp --version times out (precedence 127 > 2 > 124 > 1 > 0).
         (egm / "agents" / "style.md").unlink()
         rc_miss, out_miss, _ = self._run_cli([
             "health", "--omp-bin", str(fake_omp), "--egm-dir", str(egm),
         ])
         self.assertEqual(rc_miss, 2)
         self.assertIn("agents/style.md", json.loads(out_miss)["personas_missing"])
+
+        slow_omp = _write_fake_omp(self.root / "slow_omp", "import time\ntime.sleep(5)\n")
+        rc_2_over_124, _, _ = self._run_cli([
+            "health", "--omp-bin", str(slow_omp), "--egm-dir", str(egm), "--timeout", "1",
+        ])
+        self.assertEqual(rc_2_over_124, 2)
 
     def test_cache_retention_pruning_and_gitignore_log_fallback(self):
         cache_root = omp_dispatch.resolve_cache_root()
