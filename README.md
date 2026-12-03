@@ -32,7 +32,7 @@ artifice/
 │   ├── install_omp.sh            # Non-overwriting personal omp (oh-my-pi) installer
 │   ├── lint.py                   # Unified static governance & Core Diet linter
 │   ├── lint.sh                   # Execution wrapper for lint.py
-│   ├── mistral_ocr.py            # Mistral OCR utility with privacy policy-marker gate
+│   ├── mistral_ocr.py            # Mistral OCR document extraction utility
 │   ├── pr_checklist.py           # Design-plan to PR checklist generator and drift checker
 │   ├── validate_provenance.py    # Explicit, read-only message and commit audit
 │   └── build_review_dossier.py   # Compact repository invariant digest compiler
@@ -134,7 +134,7 @@ Specification workflows (`/egm-brainstorm`, `/egm-draft`, `/egm-review`, `/egm-r
 
 ## Model Dispatch Surface (retired)
 
-Design 004's discovery CLI (`scripts/vibe_execute.py discover`, `scripts/check_ollama.py select`) and the `skills/vibe-execute/` gateway were retired by [design 008](docs/designs/008_vibe_shrink_review_gh_posting.md); hosted Mistral/Vibe dispatch is deferred (`unavailable` / `unsupported_version`), and privacy survives as a refusal-only `Privacy: on-device` / `Review: local-only` policy-marker scan in the review runbook.
+Design 004's discovery CLI (`scripts/vibe_execute.py discover`, `scripts/check_ollama.py select`) and the `skills/vibe-execute/` gateway were retired by [design 008](docs/designs/008_vibe_shrink_review_gh_posting.md); hosted Mistral/Vibe dispatch is deferred (`unavailable` / `unsupported_version`), and the remaining `Privacy: on-device` / `Review: local-only` scan was retired by [Design 012](docs/designs/012_retire_privacy_marker_gates.md) (mounted Artifice harnesses and `mistral_ocr.py` use ambient hosted credentials as hosted-only tools; on-device workloads run via standalone local scripts outside Artifice).
 
 Resolve and export `ARTIFICE_ROOT`: use its explicit value when set, otherwise `$HOME/.local/share/artifice` when present, otherwise `$HOME/Repos/artifice`. Verify readable `agents`, `skills` and `scripts` directories before invoking shared scripts.
 

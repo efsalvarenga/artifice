@@ -38,12 +38,11 @@ When auditing existing frameworks or evaluating proposed alternatives, the coach
 
 ## 2. Reconnaissance Guide: Sibling Ecosystem Scouting
 
-When the current client's tools and permissions allow adjacent repository inspection, use the confirmed target's parent directory. When scouting for patterns, follow these repo-specific intelligence maps:
+Require explicit active-session user authorisation (per [global-agents.md](../../../rules/global-agents.md)) before inspecting named sibling repositories in the confirmed target's parent directory. When authorised to scout for patterns, follow these repo-specific intelligence maps:
 
 * **`arete` & `arete-engine`:** Deep functional domain modelling, strict typing, Obsidian integration, CLI automation, and continuous verification.
 * **`emergent`:** Headless simulation purity, pure reducers, EGM governance, strict TypeScript, and end-to-end perception tests.
 * **`charged` & `hostile`:** Game systems, procedural generation, spatial topologies, combat state reducers, and git hooks.
-* **`oude-mechanismen`:** Mechanical state machines, deterministic clockwork simulations, versioning conventions, and campaign archival pipelines.
 * **`forge`:** Scaffolding, repository templating, operational runbooks (`OPERATIONS.md`), and reading radar research.
 
 ## 3. External Scouting via Web Search

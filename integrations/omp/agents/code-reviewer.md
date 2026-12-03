@@ -1,6 +1,6 @@
 ---
 name: code-reviewer
-description: Principal Code Reviewer ("The Gatekeeper"). 8-Pillar reviews of PRs, branch diffs, files, and design specs with Conventional Comments and explicit privacy boundaries.
+description: Principal Code Reviewer ("The Gatekeeper"). 8-Pillar reviews of PRs, branch diffs, files, and design specs with Conventional Comments.
 tools: [read, grep, glob, bash, send_message, task, wait, todo]
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: coach-frameworks
-version: 1.1.0
+version: 1.2.0
 description: >-
   Conducts strategic framework evaluations, developer ergonomics coaching, and
   cross-project scouting using the Principal Developer Coach ("The Catalyst")
@@ -33,7 +33,7 @@ Resolve `ARTIFICE_ROOT` from an explicit value, `$HOME/.local/share/artifice` wh
 ### Step 2: Conduct Ecosystem & Precedent Reconnaissance
 
 1. **Sibling Ecosystem Reconnaissance:**
-   Inspect permitted sibling projects (`~/Repos/*` or adjacent to the target repository) to identify battle-tested patterns, reusable scripts, and shared tooling.
+   Inspect named sibling projects explicitly authorised by the user in the current session (per [global-agents.md](../../rules/global-agents.md)) to identify battle-tested patterns, reusable scripts, and shared tooling.
 2. **External State-of-the-Art Scouting:**
    If the internal ecosystem lacks a proven solution, perform targeted web searches (`search_web` or active client web tool) to review modern best practices and library releases.
 
@@ -64,5 +64,5 @@ Resolve `ARTIFICE_ROOT` from an explicit value, `$HOME/.local/share/artifice` wh
    ```markdown
    ---
 
-   *Signed by: **Principal Developer Coach ("The Catalyst")** (`developer-coach`) · Model: **`<Actual Model or Assistant>`** · Skill: **`coach-frameworks v1.1.0`** · Date: `<YYYY-MM-DD>`*
+   *Signed by: **Principal Developer Coach ("The Catalyst")** (`developer-coach`) · Model: **`<Actual Model or Assistant>`** · Skill: **`coach-frameworks v1.2.0`** · Date: `<YYYY-MM-DD>`*
    ```
