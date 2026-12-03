@@ -1073,6 +1073,14 @@ sys.exit(1)
 
         fake_omp = _write_fake_omp(self.root / "fake_omp", "print('omp/18.22.0')\n")
 
+        # health --timeout 0 emits the unified sanitised health schema with exit 2.
+        rc_t0, out_t0, _ = self._run_cli([
+            "health", "--omp-bin", str(fake_omp), "--egm-dir", str(egm_home), "--timeout", "0",
+        ])
+        self.assertEqual(rc_t0, 2)
+        h_t0 = json.loads(out_t0)
+        self.assertEqual((h_t0["error"], h_t0["egm"]["dir"], h_t0["personas_missing"]), ("invalid_args", "~/egm", []))
+
         # Invalid --trace-id in _error_envelope is sanitised.
         rc_bad_tid, out_bad_tid, _ = self._run_cli([
             "brainstorm", "--repo", str(repo), "--concept-file", str(repo / "README.md"),
