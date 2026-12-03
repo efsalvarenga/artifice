@@ -21,9 +21,9 @@ When a GitHub App bot profile is configured (e.g. `~/.config/artifice/github-app
 
 Use the repository's existing checks, starting with those covering the change. Verify the required behaviour, not a proxy. Report failures, skipped checks and incomplete acceptance explicitly; do not claim a green baseline or completed delivery without evidence.
 
-## Models & Privacy
+## Models
 
-Use only authorised execution modes and actual model identities. Respect protected-content and workspace boundaries before sending inputs or outputs to another engine. Never silently substitute a model or fall back to hosted execution.
+Use only client-authorised execution modes and actual model identities; never silently substitute a model. Respect workspace boundaries: outside mounted canonical and plugin resources, do not read sibling repositories or out-of-workspace credential files into prompt context without explicit user authorisation in the current session.
 
 ## Commit Provenance
 

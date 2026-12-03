@@ -9,10 +9,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
-import mimetypes
 import os
-import re
-import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -122,27 +119,6 @@ def process_document(
         raise RuntimeError(f"OCR API request failed (HTTP {err.code}): {msg}") from err
 
 
-
-def policy_blocks_hosted(start: Path) -> str | None:
-    """Return the matched marker line if any AGENTS.md from start up to the repo root declares on-device policy."""
-    root = None
-    try:
-        root = Path(subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"], cwd=start, capture_output=True, text=True, check=True,
-        ).stdout.strip())
-    except Exception:
-        root = None  # fail closed: scan every parent
-    for directory in (start, *start.parents):
-        candidate = directory / "AGENTS.md"
-        if candidate.is_file():
-            for line in candidate.read_text(encoding="utf-8", errors="replace").splitlines():
-                if re.search(r"(?i)(privacy|review)[*`\s]*:\s*[^a-z\n]*(on-device|local-only)", line):
-                    return line.strip()
-        if root is not None and directory == root:
-            break
-    return None
-
-
 def main():
     parser = argparse.ArgumentParser(
         description="Extract Markdown and tables from PDFs/images using mistral-ocr-latest."
@@ -158,30 +134,31 @@ def main():
 
     args = parser.parse_args()
 
-    marker = policy_blocks_hosted(Path.cwd())
-    if marker:
-        print(f"Error: hosted Mistral dispatch refused: '{marker}' declared in AGENTS.md (policy-marker gate, design 008)", file=sys.stderr)
-        sys.exit(2)
-
     try:
+        out_path = Path(args.output).expanduser().resolve() if args.output else None
+        if out_path is not None:
+            if out_path.is_dir():
+                raise IsADirectoryError(f"Output path is a directory: {out_path}")
+            if not out_path.parent.is_dir():
+                raise FileNotFoundError(f"Output directory does not exist: {out_path.parent}")
+
         result = process_document(args.file_or_url, model=args.model)
+
+        if args.json:
+            output_text = json.dumps(result, indent=2)
+        else:
+            pages = result.get("pages", [])
+            markdown_blocks = [page.get("markdown", "") for page in pages]
+            output_text = "\n\n---\n\n".join(markdown_blocks)
+
+        if out_path is not None:
+            out_path.write_text(output_text, encoding="utf-8")
+            print(f"OCR output written to {out_path}", file=sys.stderr)
+        else:
+            print(output_text)
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
-
-    if args.json:
-        output_text = json.dumps(result, indent=2)
-    else:
-        pages = result.get("pages", [])
-        markdown_blocks = [page.get("markdown", "") for page in pages]
-        output_text = "\n\n---\n\n".join(markdown_blocks)
-
-    if args.output:
-        out_path = Path(args.output).expanduser().resolve()
-        out_path.write_text(output_text, encoding="utf-8")
-        print(f"OCR output written to {out_path}", file=sys.stderr)
-    else:
-        print(output_text)
 
 
 if __name__ == "__main__":
