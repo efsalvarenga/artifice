@@ -115,40 +115,53 @@ class MistralOCRTests(unittest.TestCase):
                 mistral_ocr.process_document(str(test_file), api_key="test-key")
             self.assertIn("exceeds maximum limit", str(context.exception))
 
-    def test_policy_blocks_hosted_removed(self):
-        self.assertFalse(hasattr(mistral_ocr, "policy_blocks_hosted"))
-
-    def test_main_markdown_stdout_ignores_legacy_agents_markers(self):
+    def enter_marker_cwd(self):
+        previous_cwd = os.getcwd()
+        self.addCleanup(os.chdir, previous_cwd)
         (self.root / "AGENTS.md").write_text(
             "Privacy: on-device\nReview: local-only\n",
             encoding="utf-8",
         )
+        os.chdir(self.root)
+
+    def test_policy_blocks_hosted_removed(self):
+        self.assertFalse(hasattr(mistral_ocr, "policy_blocks_hosted"))
+
+    def test_main_markdown_stdout_ignores_legacy_agents_markers(self):
+        self.enter_marker_cwd()
+        (self.root / "doc.pdf").write_bytes(b"%PDF-1.4 mock content")
         payload = {"pages": [{"markdown": "# Page 1"}, {"markdown": "## Page 2"}]}
+        mock_response = MagicMock()
+        mock_response.read.return_value = json.dumps(payload).encode("utf-8")
+        mock_response.__enter__.return_value = mock_response
         stdout = io.StringIO()
         stderr = io.StringIO()
-        with patch.object(Path, "cwd", return_value=self.root), \
+        with patch.dict(os.environ, {"MISTRAL_API_KEY": "test-key"}), \
              patch.object(sys, "argv", ["mistral_ocr.py", "doc.pdf"]), \
-             patch.object(mistral_ocr, "process_document", return_value=payload) as mock_proc, \
+             patch("urllib.request.urlopen", return_value=mock_response) as mock_urlopen, \
              redirect_stdout(stdout), \
              redirect_stderr(stderr):
             result = mistral_ocr.main()
 
         self.assertIsNone(result)
-        mock_proc.assert_called_once_with("doc.pdf", model="mistral-ocr-latest")
+        mock_urlopen.assert_called_once()
         self.assertEqual(stdout.getvalue(), "# Page 1\n\n---\n\n## Page 2\n")
         self.assertEqual(stderr.getvalue(), "")
 
+        empty_stdout = io.StringIO()
+        with patch.object(sys, "argv", ["mistral_ocr.py", "doc.pdf"]), \
+             patch.object(mistral_ocr, "process_document", return_value={"pages": []}), \
+             redirect_stdout(empty_stdout):
+            self.assertIsNone(mistral_ocr.main())
+        self.assertEqual(empty_stdout.getvalue(), "\n")
+
     def test_main_json_and_output_file_modes_ignore_legacy_agents_markers(self):
-        (self.root / "AGENTS.md").write_text(
-            "Privacy: on-device\nReview: local-only\n",
-            encoding="utf-8",
-        )
+        self.enter_marker_cwd()
         payload = {"pages": [{"markdown": "# Page 1"}, {"markdown": "Body text"}]}
 
         json_stdout = io.StringIO()
         json_stderr = io.StringIO()
-        with patch.object(Path, "cwd", return_value=self.root), \
-             patch.object(sys, "argv", ["mistral_ocr.py", "--json", "--model", "mistral-ocr-custom", "doc.pdf"]), \
+        with patch.object(sys, "argv", ["mistral_ocr.py", "--json", "--model", "mistral-ocr-custom", "doc.pdf"]), \
              patch.object(mistral_ocr, "process_document", return_value=payload) as mock_proc, \
              redirect_stdout(json_stdout), \
              redirect_stderr(json_stderr):
@@ -161,8 +174,7 @@ class MistralOCRTests(unittest.TestCase):
         out_path = self.root / "result.md"
         file_stdout = io.StringIO()
         file_stderr = io.StringIO()
-        with patch.object(Path, "cwd", return_value=self.root), \
-             patch.object(sys, "argv", ["mistral_ocr.py", "doc.pdf", "-o", str(out_path)]), \
+        with patch.object(sys, "argv", ["mistral_ocr.py", "doc.pdf", "-o", "result.md"]), \
              patch.object(mistral_ocr, "process_document", return_value=payload), \
              redirect_stdout(file_stdout), \
              redirect_stderr(file_stderr):
@@ -176,7 +188,6 @@ class MistralOCRTests(unittest.TestCase):
         stderr = io.StringIO()
         with patch.dict(os.environ, {}, clear=True), \
              patch("pathlib.Path.home", return_value=self.root), \
-             patch.object(Path, "cwd", return_value=self.root), \
              patch.object(sys, "argv", ["mistral_ocr.py", "https://example.com/doc.pdf"]), \
              patch("urllib.request.urlopen", side_effect=AssertionError("unexpected HTTP call")) as mock_urlopen, \
              redirect_stderr(stderr):
@@ -189,8 +200,7 @@ class MistralOCRTests(unittest.TestCase):
 
     def test_main_exits_one_on_process_error_and_output_oserror(self):
         proc_stderr = io.StringIO()
-        with patch.object(Path, "cwd", return_value=self.root), \
-             patch.object(sys, "argv", ["mistral_ocr.py", "doc.pdf"]), \
+        with patch.object(sys, "argv", ["mistral_ocr.py", "doc.pdf"]), \
              patch.object(mistral_ocr, "process_document", side_effect=RuntimeError("upstream OCR failure")), \
              redirect_stderr(proc_stderr):
             with self.assertRaises(SystemExit) as proc_ctx:
@@ -201,16 +211,38 @@ class MistralOCRTests(unittest.TestCase):
 
         out_dir = self.root / "existing_dir"
         out_dir.mkdir()
+        for bad_out in (out_dir, self.root / "missing_parent" / "out.md"):
+            with self.subTest(bad_out=bad_out):
+                preflight_stderr = io.StringIO()
+                with patch.object(sys, "argv", ["mistral_ocr.py", "doc.pdf", "-o", str(bad_out)]), \
+                     patch.object(mistral_ocr, "process_document") as mock_proc, \
+                     redirect_stderr(preflight_stderr):
+                    with self.assertRaises(SystemExit) as preflight_ctx:
+                        mistral_ocr.main()
+                self.assertEqual(preflight_ctx.exception.code, 1)
+                self.assertIn("Error:", preflight_stderr.getvalue())
+                mock_proc.assert_not_called()
+
         write_stderr = io.StringIO()
-        with patch.object(Path, "cwd", return_value=self.root), \
-             patch.object(sys, "argv", ["mistral_ocr.py", "doc.pdf", "-o", str(out_dir)]), \
+        with patch.object(sys, "argv", ["mistral_ocr.py", "doc.pdf", "-o", str(self.root / "out.md")]), \
              patch.object(mistral_ocr, "process_document", return_value={"pages": [{"markdown": "ok"}]}), \
+             patch.object(Path, "write_text", side_effect=PermissionError("read-only target")), \
              redirect_stderr(write_stderr):
             with self.assertRaises(SystemExit) as write_ctx:
                 mistral_ocr.main()
 
         self.assertEqual(write_ctx.exception.code, 1)
-        self.assertIn("Error:", write_stderr.getvalue())
+        self.assertIn("Error: read-only target", write_stderr.getvalue())
+
+        null_stderr = io.StringIO()
+        with patch.object(sys, "argv", ["mistral_ocr.py", "doc.pdf"]), \
+             patch.object(mistral_ocr, "process_document", return_value={"pages": None}), \
+             redirect_stderr(null_stderr):
+            with self.assertRaises(SystemExit) as null_ctx:
+                mistral_ocr.main()
+
+        self.assertEqual(null_ctx.exception.code, 1)
+        self.assertIn("Error:", null_stderr.getvalue())
 
     def test_main_exits_two_on_invalid_cli_flags(self):
         stderr = io.StringIO()

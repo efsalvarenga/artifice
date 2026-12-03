@@ -135,6 +135,13 @@ def main():
     args = parser.parse_args()
 
     try:
+        out_path = Path(args.output).expanduser().resolve() if args.output else None
+        if out_path is not None:
+            if out_path.is_dir():
+                raise IsADirectoryError(f"Output path is a directory: {out_path}")
+            if not out_path.parent.is_dir():
+                raise FileNotFoundError(f"Output directory does not exist: {out_path.parent}")
+
         result = process_document(args.file_or_url, model=args.model)
 
         if args.json:
@@ -144,8 +151,7 @@ def main():
             markdown_blocks = [page.get("markdown", "") for page in pages]
             output_text = "\n\n---\n\n".join(markdown_blocks)
 
-        if args.output:
-            out_path = Path(args.output).expanduser().resolve()
+        if out_path is not None:
             out_path.write_text(output_text, encoding="utf-8")
             print(f"OCR output written to {out_path}", file=sys.stderr)
         else:

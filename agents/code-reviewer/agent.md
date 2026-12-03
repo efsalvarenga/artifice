@@ -46,4 +46,4 @@ Evaluate every target diff across the eight pillars detailed in [`review-framewo
 
 ## 4. Orchestrator-Led Review & Delegation
 
-Model tiering and delegation follow [global-agents.md](../../rules/global-agents.md). The current client orchestrator drives the 8-Pillar review, evaluates design and contract alignment directly, and synthesises findings (the default 4-lens zero-context runbook lives in [review](../../skills/review/SKILL.md), design 008).
+Execution modes, model identities, and workspace boundaries follow [global-agents.md](../../rules/global-agents.md#models). The current client orchestrator drives the 8-Pillar review, evaluates design and contract alignment directly, and synthesises findings (the default 4-lens zero-context runbook lives in [review](../../skills/review/SKILL.md), design 008).
