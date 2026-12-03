@@ -508,10 +508,10 @@ class LintAndContractTests(unittest.TestCase):
 
         canonical = [
             *(REPO_ROOT / "agents" / r / "agent.md" for r in ("code-author", "code-reviewer", "developer-coach")),
-            *(REPO_ROOT / "skills" / s / "SKILL.md" for s in ("review", "coach-frameworks", "ship-it")),
+            *(REPO_ROOT / "skills" / s / "SKILL.md" for s in ("review", "coach-frameworks", "ship-it", "omp-dispatch")),
         ]
         total_words = sum(len(p.read_text(encoding="utf-8").split()) for p in canonical)
-        self.assertLessEqual(total_words, 3750)
+        self.assertLessEqual(total_words, 4300)
         placeholder_re = re.compile(r"/(?:Users|home)/(?:\.\.\.|<[^>/\s]+>)(?![A-Za-z0-9._-])")
         self.assertEqual(placeholder_re.sub("", "`/Users/...` `/home/<user>/x`"), "`` `/x`")
         self.assertIn("/Users/", placeholder_re.sub("", "/Users/alice/repo"))
