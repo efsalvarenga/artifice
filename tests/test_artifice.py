@@ -514,13 +514,13 @@ class LintAndContractTests(unittest.TestCase):
         self.assertLessEqual(total_words, 3750)
         placeholder_re = re.compile(r"/(?:Users|home)/(?:\.\.\.|<[^>/\s]+>)(?![A-Za-z0-9._-])")
         self.assertEqual(placeholder_re.sub("", "`/Users/...` `/home/<user>/x`"), "`` `/x`")
-        self.assertIn("/" + "Users/", placeholder_re.sub("", "/" + "Users/alice/repo"))
-        self.assertIn("/" + "home/", placeholder_re.sub("", "/" + "home/alice/repo"))
+        self.assertIn("/Users/", placeholder_re.sub("", "/Users/alice/repo"))
+        self.assertIn("/home/", placeholder_re.sub("", "/home/alice/repo"))
         for path in canonical:
             text = path.read_text(encoding="utf-8")
             cleaned = placeholder_re.sub("", text)
-            self.assertNotIn("/" + "Users/", cleaned)
-            self.assertNotIn("/" + "home/", cleaned)
+            self.assertNotIn("/Users/", cleaned)
+            self.assertNotIn("/home/", cleaned)
             if "/scripts/" in text:
                 self.assertIn("${ARTIFICE_ROOT:-$HOME/Repos/artifice}", text)
 
