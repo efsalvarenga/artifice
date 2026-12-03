@@ -23,7 +23,7 @@ Use the repository's existing checks, starting with those covering the change. V
 
 ## Models
 
-Use only client-authorised execution modes and actual model identities; never silently substitute a model. Respect workspace boundaries: outside mounted canonical and plugin resources, do not read named sibling repositories or out-of-workspace credential files into prompt context without explicit user authorisation in the current session.
+Use only client-authorised execution modes and actual model identities; never silently substitute a model. Respect workspace boundaries: outside mounted canonical and plugin resources, do not read sibling repositories or out-of-workspace credential files into prompt context without explicit user authorisation in the current session.
 
 ## Commit Provenance
 
