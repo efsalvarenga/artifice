@@ -1622,7 +1622,7 @@ def cmd_health(args: argparse.Namespace) -> int:
             "personas_missing": [],
             "error": "omp_not_found",
         }
-        sys.stdout.write(json.dumps(payload, separators=(",", ":")) + "\n")
+        sys.stdout.write(json.dumps(_sanitise_value(payload), separators=(",", ":")) + "\n")
         return 127
 
     omp_version: Optional[str] = None

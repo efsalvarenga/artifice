@@ -39,6 +39,7 @@ Single-lens `429`-retry worst case reaches `1320 s` (multi-wave `brainstorm` / `
 * **Same-family review:** When `"requires_elephant_verification": true` (`--producer omp`), record explicit Elephant/human verification before sign-off.
 * **`implement` boundaries:** Never edit repository files in `agy` while an `implement` run is active. On `"scope_violation": true`, inspect `unexpected_paths` via `git status` and revert/remove unintended changes before retrying (unexpected Git hooks are quarantined automatically). Run `./scripts/lint.sh` and `unittest` inside `agy`'s sandbox; allow at most 2 bounded repair passes via `--failure-file`.
 * **Commit provenance:** Commits containing `implement`-authored code must credit `Model-Author: mistral/mistral-large-latest` (or actual `--model`), `Agent-Role: code-author`, and legitimate `Co-authored-by`, validated via [governance](../../rules/global-agents.md) and [the provenance validator](../../scripts/validate_provenance.py).
+* **Design 012 supersession:** [Design 011](../../docs/designs/011_omp_dispatch_cli.md)'s `AGENTS.md` privacy-marker refusal clauses (Goals, Alternative F, risks table) are retired by [design 012](../../docs/designs/012_retire_privacy_marker_gates.md) — this runner ships no marker scan, no `--allow-hosted-egress`, and no marker `health` keys, and `docs/designs/011_*` stays a frozen historical record.
 
 ---
 

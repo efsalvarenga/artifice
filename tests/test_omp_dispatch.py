@@ -744,6 +744,15 @@ print("Done")
         self.assertEqual(json.loads(out_127)["error"], "omp_not_found")
         self.assertFalse((omp_dispatch.resolve_cache_root() / "runs").exists())
 
+        # The exit-127 payload is sanitised too: an --egm-dir under $HOME redacts to ~.
+        egm_home = _make_fake_egm(self.home_dir, init_git=True)
+        rc_s, out_s, _ = self._run_cli([
+            "health", "--omp-bin", str(self.root / "nonexistent_omp"), "--egm-dir", str(egm_home),
+        ])
+        self.assertEqual(rc_s, 127)
+        self.assertNotIn(os.path.realpath(str(self.home_dir)), out_s)
+        self.assertIn('"dir":"~/egm"', out_s)
+
         fake_omp = _write_fake_omp(self.root / "fake_omp", "print('omp/18.22.0')\n")
         rc_ok, out_ok, _ = self._run_cli([
             "health", "--repo", str(repo), "--omp-bin", str(fake_omp), "--egm-dir", str(egm),
