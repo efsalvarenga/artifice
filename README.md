@@ -34,12 +34,15 @@ artifice/
 │   ├── lint.sh                   # Execution wrapper for lint.py
 │   ├── mistral_ocr.py            # Mistral OCR document extraction utility
 │   ├── pr_checklist.py           # Design-plan to PR checklist generator and drift checker
+│   ├── third-dispatch            # Thin Bash wrapper for the third-dispatch offload runner (design 013)
+│   ├── third_dispatch.py         # Headless `vibe -p` offload dispatcher (design 013)
 │   ├── validate_provenance.py    # Explicit, read-only message and commit audit
 │   └── build_review_dossier.py   # Compact repository invariant digest compiler
 ├── skills/
 │   ├── review/                   # Universal 8-Pillar code & architecture review
 │   ├── coach-frameworks/         # Framework evaluation & ecosystem DX coaching
 │   ├── ship-it/                  # Issue-to-ready-PR pipeline (design 009)
+│   └── third-dispatch/           # Operator-requested `vibe -p` offload skill (design 013)
 └── tests/                        # Standard-library unit & black-box installer tests
 ```
 
@@ -89,12 +92,18 @@ Delivery workflow: pick up an issue (`gh issue view <N>`) → implement against 
 * **Trigger:** `/ship-it <issue-number>`
 * **Role:** [Issue-to-ready-PR pipeline](skills/ship-it/SKILL.md) — grill-me clarification, optional EGM design loop (capability-detected), `code-author` implementation, coordinator-created PR, and up to two zero-context review rounds before signalling readiness (design 009, issue #58).
 
+### 4. `third-dispatch`
+
+* **Trigger:** operator-requested `scripts/third-dispatch <workload>` (not a chat slash command)
+* **Role:** [Headless `vibe -p` offload](skills/third-dispatch/SKILL.md) of bounded workloads (`brainstorm`, `egm-review`, `occam-review`, `implement`, `health`) from Antigravity to Mistral Vibe (design 013).
+
 ## Core Scripts & Verification
 
 * `./scripts/lint.sh [target]` (`./scripts/lint.py`): Unified governance runner auditing Markdown heading cleanliness, YAML/adapter frontmatter, relative links, Core Diet ceilings, and Bash syntax. It always checks the canonical global policy from the physical Artifice checkout, even when targeting a consuming project. `GLOBAL_AGENTS_PATH` adds an explicit external policy check; missing, unreadable or oversized policies fail rather than bypassing the canonical check. The target defaults to the current directory; Artifice's unit suite runs only when that target resolves to this checkout.
 * `python3 scripts/validate_provenance.py`: Validates prepared messages or explicitly selected commit history without writing messages, hooks, Git configuration, history, the index or the worktree.
 * `./scripts/build_review_dossier.py`: Compiles intentional repository invariants for review streams.
 * `python3 scripts/pr_checklist.py <design.md> [--check <pr-body.md>]`: Prints the `## Implementation Checklist` for a PR from the design doc's implementation plan, or verifies a PR body's checklist against it (drift check for reviewers).
+* `scripts/third-dispatch` (`scripts/third_dispatch.py`): Vendor-neutral headless `vibe -p` offload dispatcher for `brainstorm`, `egm-review`, `occam-review`, `implement`, and `health` workloads, with isolated `VIBE_HOME`, pre-execution write gating on `implement`, and classified exit codes (design 013).
 * `python3 scripts/github_app_auth.py` & `scripts/gh-bot`: Zero-dependency GitHub App bot identity helper (JWT/installation token minting, safe `0600` cache, `git-credential` protocol, offline-safe `exec`, and `check --live`). See [docs/github_app_bot_setup.md](docs/github_app_bot_setup.md).
 
 ## Shared Governance & Commit Provenance
@@ -134,7 +143,7 @@ Specification workflows (`/egm-brainstorm`, `/egm-draft`, `/egm-review`, `/egm-r
 
 ## Model Dispatch Surface (retired)
 
-Design 004's discovery CLI (`scripts/vibe_execute.py discover`, `scripts/check_ollama.py select`) and the `skills/vibe-execute/` gateway were retired by [design 008](docs/designs/008_vibe_shrink_review_gh_posting.md); hosted Mistral/Vibe dispatch is deferred (`unavailable` / `unsupported_version`), and the remaining `Privacy: on-device` / `Review: local-only` scan was retired by [Design 012](docs/designs/012_retire_privacy_marker_gates.md) (mounted Artifice harnesses and `mistral_ocr.py` use ambient hosted credentials as hosted-only tools; on-device workloads run via standalone local scripts outside Artifice).
+Design 004's discovery CLI (`scripts/vibe_execute.py discover`, `scripts/check_ollama.py select`) and the `skills/vibe-execute/` gateway were retired by [design 008](docs/designs/008_vibe_shrink_review_gh_posting.md); hosted Mistral/Vibe dispatch is now active as [`third-dispatch`](skills/third-dispatch/SKILL.md) (Phase 1 `vibe -p`, design 013), and the remaining `Privacy: on-device` / `Review: local-only` scan was retired by [Design 012](docs/designs/012_retire_privacy_marker_gates.md) (mounted Artifice harnesses and `mistral_ocr.py` use ambient hosted credentials as hosted-only tools; on-device workloads run via standalone local scripts outside Artifice).
 
 Resolve and export `ARTIFICE_ROOT`: use its explicit value when set, otherwise `$HOME/.local/share/artifice` when present, otherwise `$HOME/Repos/artifice`. Verify readable `agents`, `skills` and `scripts` directories before invoking shared scripts.
 
