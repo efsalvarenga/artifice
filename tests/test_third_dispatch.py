@@ -300,6 +300,21 @@ class ReadOnlyWorkloadTests(ThirdDispatchTestBase):
         )
         self.assertEqual(result.returncode, 2)
 
+    def test_unwritable_out_dir_exits_2_not_traceback(self):
+        blocked = os.path.join(self.tmp, "blocked")
+        os.makedirs(blocked)
+        os.chmod(blocked, 0o500)
+        try:
+            result = self.run_cli(
+                "brainstorm", "--repo", self.repo, "--concept-file", os.path.join(self.repo, "concept.md"),
+                "--egm-dir", self.egm, "--vibe-bin", self.vibe_bin, "--out-dir", os.path.join(blocked, "out"),
+            )
+        finally:
+            os.chmod(blocked, 0o700)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("not writable", result.stdout)
+        self.assertNotIn("Traceback", result.stderr)
+
     def test_max_runs_env_validation(self):
         result = self.run_cli(
             "brainstorm", "--repo", self.repo, "--concept-file", os.path.join(self.repo, "concept.md"),

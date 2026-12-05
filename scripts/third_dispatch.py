@@ -671,11 +671,7 @@ def log_records(summary: dict) -> list:
     return records
 
 
-def compute_exit(summary: dict, cli_error) -> int:
-    if cli_error == "missing_vibe":
-        return 127
-    if cli_error:
-        return 2
+def compute_exit(summary: dict) -> int:
     statuses = [r["status"] for r in summary["results"]]
     if summary.get("scope_violation"):
         return 1
@@ -904,7 +900,10 @@ def run_workload(args, vibe_bin: str) -> dict:
     cap = max_runs()
     parent = os.path.realpath(args.out_dir) if args.out_dir else os.path.join(cache_root(), "runs")
     run_dir = os.path.join(parent, "%s-%s" % (utc_stamp(), args.trace_id))
-    os.makedirs(run_dir, 0o700)
+    try:
+        os.makedirs(run_dir, 0o700)
+    except OSError as exc:
+        raise CliError("--out-dir is not writable: %s (%s)" % (parent, exc))
     prune_runs(parent, cap)
 
     implement = args.workload == "implement"
@@ -959,9 +958,6 @@ def run_workload(args, vibe_bin: str) -> dict:
 
     if sequential:
         for stage in sorted({s for s, _, _ in plan}):
-            if any(r["stage"] is not None and all(x["status"].startswith("not-run") for x in results if x["stage"] == r["stage"]) for r in results if r["stage"] == stage):
-                partial = True
-                break
             if stage == 8:
                 s5 = [r for r in results if r["stage"] == 5 and r["lens"] == "egm-zoom-out" and r["status"] in ("ok", "retried-ok")]
                 if s5:
@@ -992,7 +988,9 @@ def run_workload(args, vibe_bin: str) -> dict:
         if not lock_inode_matches(lock_path, lock_ino):
             scope_violation = True
             unexpected.append("lockfile")
-        scope_violation, unexpected = verify_worktree(repo_root, before, allowed_rel) or (scope_violation, unexpected)
+        sv, unexp = verify_worktree(repo_root, before, allowed_rel)
+        scope_violation = scope_violation or sv
+        unexpected = unexpected + [u for u in unexp if u not in unexpected]
         sessions_dir = os.path.join(cache_root(), "sessions", rhash)
         if os.path.isdir(sessions_dir):
             prune_sessions(sessions_dir, cap)
@@ -1226,7 +1224,7 @@ def main(argv=None) -> int:
         except OSError:
             pass
     print(json.dumps(summary, indent=2, sort_keys=True))
-    return compute_exit(summary, None)
+    return compute_exit(summary)
 
 
 if __name__ == "__main__":
