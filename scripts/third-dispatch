@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# third-dispatch - Thin Bash wrapper invoking scripts/third_dispatch.py so Antigravity
+# can prefix-match a stable path for "Always Allow" run_command rules (design 013).
+set -euo pipefail
+
+SCRIPT_DIR="$(python3 -c 'import os, sys; print(os.path.dirname(os.path.realpath(sys.argv[1])))' "${BASH_SOURCE[0]}")"
+exec python3 "$SCRIPT_DIR/third_dispatch.py" ${1+"$@"}
