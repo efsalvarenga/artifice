@@ -6,3 +6,4 @@ __pycache__/
 *.pyc
 .artifice-review-log.jsonl
 .ship-it-log.jsonl
+.third-dispatch-log.jsonl
