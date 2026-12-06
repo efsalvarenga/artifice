@@ -21,14 +21,14 @@ Full flag matrix and operator guidance for `scripts/third-dispatch` (design 013)
 ## Per-Workload Flags
 
 * `brainstorm`: `--concept-file <path>` (required).
-* `egm-review`: `--target <design.md> --stage <5|6|7|8|9|5-9>` (required); `--feature-range S-E` (stages 6, 7, batch), `--detailed-range S-E` (stages 6, 9, batch), `--stage5-report <path>` (standalone stage 8), `--context-file <path>` (repeatable).
+* `egm-review`: `--target <design.md> --stage <5|6|7|8|9|5-9>` (required). Stage-gated flags are required on their valid stages and rejected (`exit 2`) elsewhere: `--feature-range S-E` (stages `6`, `7`, `5-9`), `--detailed-range S-E` (stages `6`, `9`, `5-9`), `--stage5-report <path>` (standalone stage `8` only; forbidden on `5-9`). `--context-file <path>` (repeatable) is injected for all stages except stage `6` (excluded by zero-tool isolation).
 * `occam-review`: `--trace-id` plus `--artefact <path>` (repeatable) and/or `--bundle-dir <dir>`; `--producer <human|agy|vibe>` (default `human`; `vibe` sets `requires_elephant_verification: true`).
 * `implement`: `--spec <design.md>` (required), `--target-file <rel>` (repeatable, required), `--failure-file <path>`, `--resume <session_id>`.
 * `health`: only `--vibe-bin`, `--egm-dir`, `--use-api-key`.
 
 ## Wakeup Re-Wait Rules
 
-Antigravity's `NotificationTimeoutSeconds` sends a non-blocking wakeup while the command still runs; re-wait until process exit. Suggested values: `900` for a `600 s` single-stage `egm-review` or `occam-review`, `1050` for `900 s` `implement`, `1500` for multi-wave `brainstorm` and `egm-review --stage 5-9`; scale proportionally for custom `--timeout`.
+Antigravity's `NotificationTimeoutSeconds` sends a non-blocking wakeup while the command still runs; re-wait until process exit. Suggested values: `900` covers a single `600 s` attempt (`egm-review` or `occam-review` without timeout retry), `1050` covers `900 s` `implement`, and `1500` covers a `600 s` read-only timeout-and-retry, multi-wave `brainstorm`, or `egm-review --stage 5-9`; scale proportionally for custom `--timeout`.
 
 ## `--resume` Repair Loop
 
@@ -40,4 +40,4 @@ If `implement` returns `scope_violation: true` with `exit 1`, the worktree was l
 
 ## JSON Envelope
 
-Stdout (byte-identical to `<run_dir>/summary.json`) carries `workload`, `trace_id`, `repo_root_hash`, `producer`, `requires_elephant_verification`, `model`, `partial`, `scope_violation`, `unexpected_paths`, `run_dir`, `total_elapsed_s`, `error`, and per-lens `results[]` (`lens`, `stage`, `status` in `ok | retried-ok | not-run-timeout | not-run-failed`, `attempts`, `exit_code`, `elapsed_s`, `bytes`, `report_path`, `stderr_path`, `preview` (<=400 chars), `error`, `session_id`, `usage`, `cost_usd`, `steps`, `vibe_outcome`, `resolved_model`). Sanitised lens logs append to `.third-dispatch-log.jsonl` when gitignored, else `${XDG_CACHE_HOME:-$HOME/.cache}/artifice/third-dispatch/third-dispatch-log.jsonl`. Exit precedence: `127 > 2 > 124 > 1 > 0`.
+Workload runs (`brainstorm`, `egm-review`, `occam-review`, `implement`) write stdout byte-identically to `<run_dir>/summary.json`, carrying `workload`, `trace_id`, `repo_root_hash`, `producer`, `requires_elephant_verification`, `model`, `partial`, `scope_violation`, `unexpected_paths`, `run_dir`, `total_elapsed_s`, `error`, and per-lens `results[]` (`lens`, `stage`, `status` in `ok | retried-ok | not-run-timeout | not-run-failed`, `attempts`, `exit_code`, `elapsed_s`, `bytes`, `report_path`, `stderr_path`, `preview` (<=400 chars), `error`, `session_id`, `usage`, `cost_usd`, `steps`, `vibe_outcome`, `resolved_model`). `health` prints its own readiness JSON (`vibe_bin`, `vibe_version`, `vibe_version_ok`, `auth_mode`, `oidc_enabled`, `ambient_mistral_api_key`, `egm`, `warnings`, `personas_missing`, `error`, `total_elapsed_s`) without writing `summary.json`, while pre-flight `exit 2` and `127` errors emit `{"workload": ..., "error": ...}` to stdout. Sanitised lens logs append to `.third-dispatch-log.jsonl` when gitignored, else `${XDG_CACHE_HOME:-$HOME/.cache}/artifice/third-dispatch/third-dispatch-log.jsonl`. Exit codes (`127` missing `vibe`, `2` CLI/pre-flight error, `124` timeout, `1` workload/scope failure, `0` pass) follow precedence `127 > 2 > 124 > 1 > 0`.

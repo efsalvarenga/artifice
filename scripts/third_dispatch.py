@@ -473,6 +473,9 @@ def artefacts_payload(args, repo_root: str) -> str:
 
 def run_vibe(cmd: list, env: dict, out_dir: str, partial_log: str, hard_timeout: int) -> dict:
     os.makedirs(out_dir, exist_ok=True)
+    timed_out = False
+    stdout = b""
+    exit_code = None
     with open(partial_log, "w", encoding="utf-8") as err_handle:
         proc = subprocess.Popen(
             cmd,
@@ -486,28 +489,39 @@ def run_vibe(cmd: list, env: dict, out_dir: str, partial_log: str, hard_timeout:
             _ACTIVE_PGIDS.add(pgid)
         try:
             stdout, _ = proc.communicate(timeout=hard_timeout)
+            exit_code = proc.returncode
         except subprocess.TimeoutExpired:
-            _kill_group(pgid)
+            timed_out = True
+            _kill_group(pgid, proc)
             proc.wait()
+            if proc.stdout:
+                proc.stdout.close()
+        finally:
             with _ACTIVE_LOCK:
                 _ACTIVE_PGIDS.discard(pgid)
-            return {"timed_out": True, "exit_code": None, "stdout": "", "stderr_path": partial_log}
-        with _ACTIVE_LOCK:
-            _ACTIVE_PGIDS.discard(pgid)
     return {
-        "timed_out": False,
-        "exit_code": proc.returncode,
-        "stdout": stdout.decode("utf-8", errors="replace"),
+        "timed_out": timed_out,
+        "exit_code": exit_code,
+        "stdout": "" if timed_out else stdout.decode("utf-8", errors="replace"),
         "stderr_path": partial_log if os.path.getsize(partial_log) > 0 else "",
     }
 
 
-def _kill_group(pgid: int) -> None:
+def _kill_group(pgid: int, proc=None) -> None:
     try:
         os.killpg(pgid, signal.SIGTERM)
     except (ProcessLookupError, PermissionError):
         return
-    time.sleep(5)
+    deadline = time.monotonic() + 5.0
+    for _ in range(50):
+        if proc is not None and proc.poll() is not None:
+            try:
+                os.killpg(pgid, 0)
+            except (ProcessLookupError, PermissionError):
+                return
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.1)
     try:
         os.killpg(pgid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
@@ -548,13 +562,11 @@ def resolved_model(export: dict) -> str:
 
 
 def classify_attempt(result: dict, export: dict) -> str:
-    """Return 'ok', 'retry', 'timeout', 'usage' or 'fail' for a finished attempt."""
+    """Return 'ok', 'retry', 'timeout' or 'fail' for a finished attempt."""
     if result["timed_out"]:
         return "timeout"
     code = result["exit_code"]
     outcome = export.get("outcome")
-    if code == 1 and outcome in ("usage_error", "config_error", None):
-        return "usage"
     if code == 2:
         return "retry"
     if code == 3 and outcome == "deadline":
@@ -622,12 +634,7 @@ def execute_task(base_cmd: list, args, key: str, run_dir: str, vibe_home: str, m
             final = result
             entry["status"] = "ok" if attempt == 1 else "retried-ok"
             break
-        if verdict == "timeout":
-            entry["status"] = "not-run-timeout"
-            entry["error"] = "deadline exceeded"
-            final = result
-            break
-        if verdict == "retry" and attempt < max_attempts:
+        if verdict in ("retry", "timeout") and attempt < max_attempts:
             stderr_text = ""
             try:
                 with open(partial_log, "r", encoding="utf-8", errors="replace") as handle:
@@ -636,6 +643,11 @@ def execute_task(base_cmd: list, args, key: str, run_dir: str, vibe_home: str, m
                 pass
             time.sleep(wait_backoff(stderr_text))
             continue
+        if verdict == "timeout":
+            entry["status"] = "not-run-timeout"
+            entry["error"] = "deadline exceeded"
+            final = result
+            break
         entry["status"] = "not-run-failed"
         entry["error"] = "vibe exit %s (%s)" % (result["exit_code"], export.get("outcome") or "unknown")
         final = result
@@ -668,10 +680,7 @@ def vibe_base_cmd(args, vibe_bin: str, prompt_path: str, system_path, workdir: s
 
 
 def append_log(repo_root: str, record: dict) -> None:
-    check = subprocess.run(
-        ["git", "-C", repo_root, "check-ignore", "-q", LOG_FILENAME],
-        env=git_env(), capture_output=True,
-    )
+    check = git(repo_root, "check-ignore", "-q", LOG_FILENAME)
     if check.returncode == 0:
         path = os.path.join(repo_root, LOG_FILENAME)
     else:
@@ -835,7 +844,7 @@ def normalise_target_files(targets: list, repo_root: str, spec_real) -> list:
             raise CliError("--target-file must name a file, not repo root: %s" % raw)
         if os.path.isdir(real):
             raise CliError("--target-file must not be a directory: %s" % raw)
-        if rel == ".git" or rel.startswith(".git/"):
+        if rel.lower() == ".git" or rel.lower().startswith(".git/"):
             raise CliError("--target-file inside .git/ rejected: %s" % raw)
         if spec_real:
             same_spec = real == spec_real
@@ -957,7 +966,9 @@ def _read_context_entries(args, repo_root: str) -> str:
     return "\n\n".join(blocks)
 
 
-def build_payload(args, repo_root: str, stage, stage_reports: dict, allowed_rel=None, context_text: str = "") -> tuple:
+def build_payload(
+    args, repo_root: str, rhash: str, stage, stage_reports: dict, allowed_rel=None, context_text: str = "",
+) -> tuple:
     if args.workload == "brainstorm":
         concept = validate_input_path(args.concept_file, repo_root, "--concept-file")
         with open(concept, "r", encoding="utf-8", errors="replace") as handle:
@@ -988,7 +999,7 @@ def build_payload(args, repo_root: str, stage, stage_reports: dict, allowed_rel=
             full = numbered_excerpt(target, 1, line_count)
             stage5_path = stage_reports.get(5)
             if stage5_path is None:
-                stage5_path = validate_stage_report_or_failure(args.stage5_report, args, repo_root, args._rhash, "--stage5-report")
+                stage5_path = validate_stage_report_or_failure(args.stage5_report, args, repo_root, rhash, "--stage5-report")
             with open(stage5_path, "r", encoding="utf-8", errors="replace") as handle:
                 stage5_text = handle.read()
             return full + "\n\nSTAGE 5 REPORT:\n" + stage5_text + ctx_suffix, "TargetFile: %s (full + Stage 5 report)" % rel
@@ -1000,7 +1011,7 @@ def build_payload(args, repo_root: str, stage, stage_reports: dict, allowed_rel=
         failure = getattr(args, "failure_file", None)
         failure_text = ""
         if failure:
-            failure = validate_stage_report_or_failure(failure, args, repo_root, args._rhash, "--failure-file")
+            failure = validate_stage_report_or_failure(failure, args, repo_root, rhash, "--failure-file")
             with open(failure, "r", encoding="utf-8", errors="replace") as handle:
                 failure_text = handle.read()
         if getattr(args, "resume", None):
@@ -1050,14 +1061,13 @@ def _create_unique_run_dir(parent: str, trace_id: str) -> str:
         except FileExistsError:
             continue
         except OSError as exc:
-            raise CliError("--out-dir is not writable: %s (%s)" % (parent, exc))
+            raise CliError("run directory parent is not writable: %s (%s)" % (parent, exc))
     raise CliError("--out-dir could not allocate unique run directory in: %s" % parent)
 
 
 def run_workload(args, vibe_bin: str) -> dict:
     repo_root = os.path.realpath(args.repo)
     rhash = repo_hash(repo_root)
-    args._rhash = rhash
     if not os.path.isdir(repo_root):
         raise CliError("--repo is not a directory: %s" % args.repo)
     validate_out_dir_and_cache(args, repo_root)
@@ -1080,7 +1090,7 @@ def run_workload(args, vibe_bin: str) -> dict:
             raise CliError("--repo must be a Git working tree for implement")
         spec_real = validate_input_path(args.spec, repo_root, "--spec")
         allowed_rel = normalise_target_files(args.target_file, repo_root, spec_real)
-        pre_payloads[None] = build_payload(args, repo_root, None, {}, allowed_rel=allowed_rel)
+        pre_payloads[None] = build_payload(args, repo_root, rhash, None, {}, allowed_rel=allowed_rel)
         lock_fd, lock_path, lock_ino = acquire_lock(rhash)
         if not lock_inode_matches(lock_path, lock_ino):
             os.close(lock_fd)
@@ -1089,7 +1099,7 @@ def run_workload(args, vibe_bin: str) -> dict:
         for stage in sorted({s for s, _, _, _, _ in plan}, key=lambda x: -1 if x is None else x):
             if stage == 8 and "-" in getattr(args, "stage", ""):
                 continue
-            pre_payloads[stage] = build_payload(args, repo_root, stage, {}, context_text=context_text)
+            pre_payloads[stage] = build_payload(args, repo_root, rhash, stage, {}, context_text=context_text)
 
     parent = os.path.realpath(args.out_dir) if args.out_dir else os.path.join(cache_root(), "runs")
     run_dir = None
@@ -1111,15 +1121,15 @@ def run_workload(args, vibe_bin: str) -> dict:
 
         def run_one(stage, lens, key, persona_file, standard_file):
             stage6 = stage == 6
-            workdir = os.path.join(run_dir, "empty_workdir")
             if stage6:
+                workdir = os.path.join(run_dir, "empty_workdir")
                 os.makedirs(workdir, 0o700, exist_ok=True)
             else:
                 workdir = repo_root
             if stage in pre_payloads:
                 payload, target_label = pre_payloads[stage]
             else:
-                payload, target_label = build_payload(args, repo_root, stage, stage_reports, context_text=context_text)
+                payload, target_label = build_payload(args, repo_root, rhash, stage, stage_reports, context_text=context_text)
             producer_warning = None
             if args.workload == "occam-review" and getattr(args, "producer", "human") == "vibe":
                 producer_warning = "Producer: vibe (same-family review - requires Elephant/human verification)"
@@ -1337,11 +1347,15 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _default_egm_dir() -> str:
+    gemini_home = os.environ.get("GEMINI_HOME") or os.path.join(os.path.expanduser("~"), ".gemini")
+    return os.path.join(gemini_home, "config", "plugins", "egm")
+
+
 def validate_args(args) -> None:
+    if args.egm_dir is None:
+        args.egm_dir = _default_egm_dir()
     if args.workload == "health":
-        if args.egm_dir is None:
-            gemini_home = os.environ.get("GEMINI_HOME") or os.path.join(os.path.expanduser("~"), ".gemini")
-            args.egm_dir = os.path.join(gemini_home, "config", "plugins", "egm")
         return
     if args.trace_id is None:
         if args.workload == "occam-review":
@@ -1357,9 +1371,6 @@ def validate_args(args) -> None:
         raise CliError("--max-tokens must be >= 1")
     if not 1 <= args.max_workers <= 4:
         raise CliError("--max-workers must be within 1..4")
-    if args.egm_dir is None:
-        gemini_home = os.environ.get("GEMINI_HOME") or os.path.join(os.path.expanduser("~"), ".gemini")
-        args.egm_dir = os.path.join(gemini_home, "config", "plugins", "egm")
     if args.timeout is None:
         args.timeout = IMPLEMENT_TIMEOUT if args.workload == "implement" else DEFAULT_TIMEOUT
     if args.max_turns is None:

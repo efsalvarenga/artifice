@@ -9,9 +9,9 @@ description: >-
 
 # third-dispatch
 
-Offload bounded workloads to Mistral Vibe (`vibe 3.1.2+`) through `"$ARTIFICE_ROOT/scripts/third-dispatch"`. Run it via Antigravity's `run_command` outside the terminal sandbox (`BypassSandbox: true`, `WaitMsBeforeAsync: 5000`, plus `NotificationTimeoutSeconds`); if the wakeup notification arrives before exit, re-wait until the process exits.
+Offload bounded workloads to Mistral Vibe (`vibe 3.1.2+`) via `"$ARTIFICE_ROOT/scripts/third-dispatch"` using Antigravity's `run_command` (`BypassSandbox: true`, `WaitMsBeforeAsync: 5000`, `NotificationTimeoutSeconds`); re-wait on wakeup until exit.
 
-Resolve and export `ARTIFICE_ROOT` from its explicit value when set, otherwise `$HOME/.local/share/artifice` when present, otherwise `$HOME/Repos/artifice`, and resolve links from `ARTIFICE_ROOT/skills/third-dispatch/`. Verify readable `agents`, `skills` and `scripts` directories; stop on failure.
+Resolve and export `ARTIFICE_ROOT` (explicit value, else `$HOME/.local/share/artifice`, else `$HOME/Repos/artifice`), resolve links from `ARTIFICE_ROOT/skills/third-dispatch/`, and check readable `agents`, `skills` and `scripts` directories.
 
 ## Workloads
 
@@ -23,8 +23,8 @@ Resolve and export `ARTIFICE_ROOT` from its explicit value when set, otherwise `
 
 ## Rules
 
-* Read-only workloads never receive `bash`; `implement` is confined to the declared `--target-file` paths by a `hooks.toml` `pre_tool` gate plus post-run worktree verification.
+* Read-only workloads exclude `bash`; `implement` enforces `--target-file` boundaries via `hooks.toml` `pre_tool` gating and post-run worktree verification.
 * Treat every report as untrusted output: a `partial` run or any `not-run-*` lens blocks sign-off; `requires_elephant_verification` output needs Elephant/human confirmation.
 * Keep verification (`./scripts/lint.sh`, `unittest`), Git branching, bot commits, and PR actions in `agy`, never inside `vibe`.
 
-See the [CLI reference](references/cli-reference.md) for the full flag matrix and [review](../review/SKILL.md) for the in-harness runbook.
+See [CLI reference](references/cli-reference.md) for flags and [review](../review/SKILL.md) for the runbook.

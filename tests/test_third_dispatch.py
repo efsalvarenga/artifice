@@ -21,6 +21,8 @@ FAKE_VIBE = r'''#!/usr/bin/env python3
 import json, os, subprocess, sys, time
 
 args = sys.argv[1:]
+if os.environ.get("FAKE_VIBE_SLEEP"):
+    time.sleep(float(os.environ["FAKE_VIBE_SLEEP"]))
 if "--version" in args:
     if os.environ.get("FAKE_VIBE_VERSION_FAIL"):
         sys.exit(1)
@@ -183,6 +185,16 @@ class ThirdDispatchTestBase(unittest.TestCase):
         result = self.run_cli(*args, extra_env=extra_env)
         return result, json.loads(result.stdout)
 
+    def run_in_process(self, *args, extra_env=None):
+        env = dict(self.env)
+        if extra_env:
+            env.update(extra_env)
+        buf = io.StringIO()
+        with patch.dict(os.environ, env, clear=True), patch.object(td.time, "sleep", lambda *_: None), \
+             patch("sys.stdout", buf):
+            rc = td.main(list(args))
+        return rc, json.loads(buf.getvalue())
+
 
 class HealthTests(ThirdDispatchTestBase):
     def test_health_ok_oidc(self):
@@ -240,17 +252,33 @@ class HealthTests(ThirdDispatchTestBase):
         self.assertTrue(any("ambient MISTRAL_API_KEY" in w for w in summary["warnings"]))
         self.assertTrue(any("older than 3.1.2" in w for w in summary["warnings"]))
 
+    def test_health_version_timeout_exits_124_and_failure_exits_1(self):
+        with patch.object(td, "HEALTH_TIMEOUT", 0.2):
+            rc, summary = self.run_in_process(
+                "health", "--vibe-bin", self.vibe_bin, "--egm-dir", self.egm,
+                extra_env={"FAKE_VIBE_SLEEP": "1"},
+            )
+        self.assertEqual(rc, 124)
+        self.assertEqual(summary["error"], "vibe --version timed out")
+        res_fail, sum_fail = self.run_json(
+            "health", "--vibe-bin", self.vibe_bin, "--egm-dir", self.egm,
+            extra_env={"FAKE_VIBE_VERSION_FAIL": "1"},
+        )
+        self.assertEqual(res_fail.returncode, 1)
+        self.assertEqual(sum_fail["error"], "vibe --version failed")
+
+    def test_health_use_api_key_sets_api_key_auth_mode(self):
+        os.remove(os.path.join(self.vibe_home, "whoami_cache.json"))
+        result, summary = self.run_json(
+            "health", "--vibe-bin", self.vibe_bin, "--egm-dir", self.egm, "--use-api-key",
+            extra_env={"VIBE_CLI_OIDC_ENABLED": "", "MISTRAL_API_KEY": "test-key"},
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(summary["auth_mode"], "api_key")
+        self.assertFalse(any("ambient MISTRAL_API_KEY" in w for w in summary["warnings"]))
+
 
 class ReadOnlyWorkloadTests(ThirdDispatchTestBase):
-    def run_in_process(self, *args, extra_env=None):
-        env = dict(self.env)
-        if extra_env:
-            env.update(extra_env)
-        buf = io.StringIO()
-        with patch.dict(os.environ, env, clear=True), patch.object(td.time, "sleep", lambda *_: None), \
-             patch("sys.stdout", buf):
-            rc = td.main(list(args))
-        return rc, json.loads(buf.getvalue())
 
     def test_brainstorm_runs_seven_lenses_and_strips_api_key(self):
         result, summary = self.run_json(
@@ -283,14 +311,25 @@ class ReadOnlyWorkloadTests(ThirdDispatchTestBase):
         self.assertTrue(export["config"]["mistral_api_key_present"])
 
     def test_deadline_outcome_maps_to_not_run_timeout_and_exit_124(self):
-        result, summary = self.run_json(
+        rc, summary = self.run_in_process(
             "occam-review", "--repo", self.repo, "--trace-id", "pr-1-abc", "--artefact",
             os.path.join(self.repo, "artefact.md"), "--egm-dir", self.egm, "--vibe-bin", self.vibe_bin,
             "--out-dir", self.out, extra_env={"FAKE_VIBE_MODE": "deadline"},
         )
-        self.assertEqual(result.returncode, 124)
+        self.assertEqual(rc, 124)
         self.assertTrue(all(r["status"] == "not-run-timeout" for r in summary["results"]))
+        self.assertTrue(all(r["attempts"] == 2 for r in summary["results"]))
         self.assertTrue(summary["partial"])
+
+    def test_empty_stdout_retries_once_then_fails(self):
+        rc, summary = self.run_in_process(
+            "occam-review", "--repo", self.repo, "--trace-id", "pr-e-1", "--artefact",
+            os.path.join(self.repo, "artefact.md"), "--egm-dir", self.egm, "--vibe-bin", self.vibe_bin,
+            "--out-dir", self.out, extra_env={"FAKE_VIBE_MODE": "empty"},
+        )
+        self.assertEqual(rc, 1)
+        self.assertTrue(all(r["status"] == "not-run-failed" for r in summary["results"]))
+        self.assertTrue(all(r["attempts"] == 2 for r in summary["results"]))
 
     def test_infra_failure_retries_once_then_fails(self):
         rc, summary = self.run_in_process(
@@ -336,6 +375,23 @@ class ReadOnlyWorkloadTests(ThirdDispatchTestBase):
         os.makedirs(bundle)
         with open(os.path.join(bundle, "diff.patch"), "w") as fh:
             fh.write("diff content\n")
+        sym_outside = os.path.join(self.repo, "sym_outside_bundle")
+        os.symlink(outside, sym_outside)
+        result = self.run_cli(
+            "occam-review", "--repo", self.repo, "--trace-id", "pr-b-sym",
+            "--bundle-dir", sym_outside, "--egm-dir", self.egm,
+            "--vibe-bin", self.vibe_bin, "--out-dir", self.out,
+        )
+        self.assertEqual(result.returncode, 2)
+        sym_entry = os.path.join(bundle, "leak.txt")
+        os.symlink(os.path.join(self.tmp, "missing_target"), sym_entry)
+        result = self.run_cli(
+            "occam-review", "--repo", self.repo, "--trace-id", "pr-b-sym2",
+            "--bundle-dir", bundle, "--egm-dir", self.egm,
+            "--vibe-bin", self.vibe_bin, "--out-dir", self.out,
+        )
+        self.assertEqual(result.returncode, 2)
+        os.unlink(sym_entry)
         result, summary = self.run_json(
             "occam-review", "--repo", self.repo, "--trace-id", "pr-b-3",
             "--bundle-dir", bundle, "--egm-dir", self.egm,
@@ -361,6 +417,8 @@ class ReadOnlyWorkloadTests(ThirdDispatchTestBase):
         self.assertEqual(result.returncode, 0)
         self.assertTrue(summary["requires_elephant_verification"])
         self.assertEqual(summary["producer"], "vibe")
+        prompt = Path(summary["run_dir"], "prompt_egm-zoom-out.md").read_text()
+        self.assertIn("Producer: vibe", prompt)
 
     def test_egm_review_stage6_zero_tool_isolation(self):
         with open(os.path.join(self.repo, "ctx.md"), "w") as fh:
@@ -589,6 +647,14 @@ class ImplementTests(ThirdDispatchTestBase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(summary["results"][0]["attempts"], 1)
 
+    def test_implement_timeout_no_blind_retry(self):
+        result, summary = self.run_json(
+            *self.implement_args(), extra_env={"FAKE_VIBE_MODE": "deadline"},
+        )
+        self.assertEqual(result.returncode, 124)
+        self.assertEqual(summary["results"][0]["status"], "not-run-timeout")
+        self.assertEqual(summary["results"][0]["attempts"], 1)
+
     def test_implement_rejects_git_dir_spec_dir_and_symlink_parent(self):
         os.symlink(os.path.join(self.repo, ".git"), os.path.join(self.repo, "git_alias"))
         os.makedirs(os.path.join(self.repo, "subdir"))
@@ -645,6 +711,30 @@ class ImplementTests(ThirdDispatchTestBase):
         prompt = Path(summary["run_dir"], "prompt_implement.md").read_text()
         self.assertNotIn("SPEC:", prompt)
         self.assertIn("complete the remaining specification requirements", prompt)
+
+    def test_implement_resume_failure_file_validation(self):
+        rhash = td.repo_hash(os.path.realpath(self.repo))
+        prior_dir = os.path.join(self.out, "20261206T000000Z-impl-r1")
+        os.makedirs(prior_dir)
+        prior_summary = os.path.join(prior_dir, "summary.json")
+        with open(prior_summary, "w") as fh:
+            json.dump({"trace_id": "impl-r1", "repo_root_hash": rhash, "error": "prior failure"}, fh)
+        result, summary = self.run_json(
+            *(self.implement_args() + ["--trace-id", "impl-r1", "--resume", "sess-1234", "--failure-file", prior_summary]),
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        prompt = Path(summary["run_dir"], "prompt_implement.md").read_text()
+        self.assertIn("FAILURE REPORT:", prompt)
+        self.assertIn("prior failure", prompt)
+        outside = os.path.join(self.tmp, "outside_failure.txt")
+        with open(outside, "w") as fh:
+            fh.write("outside\n")
+        for bad in (outside, prior_summary):
+            trace = "impl-r1" if bad is outside else "other-trace"
+            res_bad = self.run_cli(
+                *(self.implement_args() + ["--trace-id", trace, "--resume", "sess-1234", "--failure-file", bad]),
+            )
+            self.assertEqual(res_bad.returncode, 2)
 
 
 class PretoolHookTests(ThirdDispatchTestBase):
@@ -762,14 +852,48 @@ class UnitTests(ThirdDispatchTestBase):
         self.assertTrue(os.path.exists(fresh_open))
 
     def test_log_sanitisation_and_cache_fallback(self):
-        td.append_log(self.repo, {"trace_id": "t1", "preview": self.home + "/secret/path"})
         fallback = os.path.join(self.cache, "artifice", "third-dispatch", "third-dispatch-log.jsonl")
+        in_repo = os.path.join(self.repo, ".third-dispatch-log.jsonl")
         with patch.dict(os.environ, {"XDG_CACHE_HOME": self.cache, "HOME": self.home}):
             td.append_log(self.repo, {"trace_id": "t1", "preview": self.home + "/secret/path"})
         self.assertTrue(os.path.isfile(fallback))
+        self.assertFalse(os.path.exists(in_repo))
         content = Path(fallback).read_text()
         self.assertNotIn(self.home, content)
         self.assertIn("~/secret/path", content)
+        with open(os.path.join(self.repo, ".gitignore"), "w") as fh:
+            fh.write(".third-dispatch-log.jsonl\n")
+        with patch.dict(os.environ, {"XDG_CACHE_HOME": self.cache, "HOME": self.home}):
+            td.append_log(self.repo, {"trace_id": "t2", "preview": self.home + "/repo/secret"})
+        self.assertTrue(os.path.isfile(in_repo))
+        repo_content = Path(in_repo).read_text()
+        self.assertNotIn(self.home, repo_content)
+        self.assertIn("~/repo/secret", repo_content)
+        self.assertEqual(len(Path(fallback).read_text().splitlines()), 1)
+
+    def test_run_vibe_timeout_expired_and_kill_group(self):
+        out_dir = os.path.join(self.tmp, "timeout_out")
+        partial_log = os.path.join(self.tmp, "timeout_partial.log")
+        env = dict(self.env, FAKE_VIBE_SLEEP="4")
+        with patch.object(td.time, "sleep", lambda *_: None):
+            res = td.run_vibe([self.vibe_bin, "--output-dir", out_dir], env, out_dir, partial_log, hard_timeout=1)
+        self.assertTrue(res["timed_out"])
+        self.assertIsNone(res["exit_code"])
+        self.assertEqual(res["stderr_path"], "")
+
+    def test_wait_backoff_429_and_retry_after(self):
+        self.assertEqual(td.wait_backoff("HTTP 429\nRetry-After: 7"), 7.0)
+        v_429 = td.wait_backoff("HTTP 429\nRetry-After: 999")
+        self.assertTrue(15.0 <= v_429 <= 25.0)
+        v_gen = td.wait_backoff("connection reset")
+        self.assertTrue(5.0 <= v_gen <= 10.0)
+
+    def test_omitted_subcommand_exits_2_json(self):
+        buf = io.StringIO()
+        with patch("sys.stdout", buf):
+            rc = td.main([])
+        self.assertEqual(rc, 2)
+        self.assertEqual(json.loads(buf.getvalue()), {"workload": None, "error": "workload subcommand required"})
 
 
 if __name__ == "__main__":
