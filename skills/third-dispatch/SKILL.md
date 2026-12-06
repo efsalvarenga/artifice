@@ -9,7 +9,7 @@ description: >-
 
 # third-dispatch
 
-Offload bounded workloads to Mistral Vibe (`vibe 3.1.2+`) through `scripts/third-dispatch`. Run it via Antigravity's `run_command` outside the terminal sandbox (`BypassSandbox: true`, `WaitMsBeforeAsync: 5000`, plus `NotificationTimeoutSeconds`); if the wakeup notification arrives before exit, re-wait until the process exits.
+Offload bounded workloads to Mistral Vibe (`vibe 3.1.2+`) through `"$ARTIFICE_ROOT/scripts/third-dispatch"`. Run it via Antigravity's `run_command` outside the terminal sandbox (`BypassSandbox: true`, `WaitMsBeforeAsync: 5000`, plus `NotificationTimeoutSeconds`); if the wakeup notification arrives before exit, re-wait until the process exits.
 
 Resolve and export `ARTIFICE_ROOT` from its explicit value when set, otherwise `$HOME/.local/share/artifice` when present, otherwise `$HOME/Repos/artifice`, and resolve links from `ARTIFICE_ROOT/skills/third-dispatch/`. Verify readable `agents`, `skills` and `scripts` directories; stop on failure.
 

@@ -141,9 +141,9 @@ Specification workflows (`/egm-brainstorm`, `/egm-draft`, `/egm-review`, `/egm-r
 * **Manual host verification:** `~/.gemini/config/plugins/egm/plugin.json` reports `"version": "0.1.1"`, `git -C ~/.gemini/config/plugins/egm rev-parse HEAD` matches `270b103...`, and `/egm-review` loads in a fresh session.
 * **Copilot scope:** upstream `egm`'s `docs/harnesses.md` omits Copilot, its `docs/copilot.md` leaves `copilot plugin install` unverified (lines 59–61), and it does not establish VS Code or cloud-agent support (lines 6–7); Copilot hosts need manual plugin setup, and `scripts/install_copilot.sh` prints a non-probing reminder.
 
-## Model Dispatch Surface (retired)
+## Model Dispatch Surface
 
-Design 004's discovery CLI (`scripts/vibe_execute.py discover`, `scripts/check_ollama.py select`) and the `skills/vibe-execute/` gateway were retired by [design 008](docs/designs/008_vibe_shrink_review_gh_posting.md); hosted Mistral/Vibe dispatch is now active as [`third-dispatch`](skills/third-dispatch/SKILL.md) (Phase 1 `vibe -p`, design 013), and the remaining `Privacy: on-device` / `Review: local-only` scan was retired by [Design 012](docs/designs/012_retire_privacy_marker_gates.md) (mounted Artifice harnesses and `mistral_ocr.py` use ambient hosted credentials as hosted-only tools; on-device workloads run via standalone local scripts outside Artifice).
+Hosted Mistral/Vibe offload is active via [`third-dispatch`](skills/third-dispatch/SKILL.md) (Phase 1 `vibe -p`, [design 013](docs/designs/013_third_dispatch_cli.md)). Design 004's discovery CLI (`scripts/vibe_execute.py discover`, `scripts/check_ollama.py select`) and `skills/vibe-execute/` remain retired per [design 008](docs/designs/008_vibe_shrink_review_gh_posting.md), and the `Privacy: on-device` / `Review: local-only` scan remains retired per [Design 012](docs/designs/012_retire_privacy_marker_gates.md) (mounted Artifice harnesses and `mistral_ocr.py` use ambient hosted credentials as hosted-only tools; on-device workloads run via standalone local scripts outside Artifice).
 
 Resolve and export `ARTIFICE_ROOT`: use its explicit value when set, otherwise `$HOME/.local/share/artifice` when present, otherwise `$HOME/Repos/artifice`. Verify readable `agents`, `skills` and `scripts` directories before invoking shared scripts.
 
