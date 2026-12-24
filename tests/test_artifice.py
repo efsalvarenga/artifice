@@ -193,6 +193,24 @@ class InstallerTests(unittest.TestCase):
         (broken_home / ".copilot/skills").symlink_to("/nonexistent/artifice/skills")
         self.assertEqual(self.run_installer(home=broken_home).returncode, 1)
 
+    def test_missing_active_source_aborts_without_writes(self):
+        for rel in ("skills/third-dispatch/SKILL.md", "scripts/gh-bot", "scripts/mistral_ocr.py"):
+            with self.subTest(missing=rel):
+                checkout = self.root / ("copilot-missing-" + rel.replace("/", "-"))
+                for d in ("agents", "integrations", "skills", "scripts", "rules"):
+                    shutil.copytree(REPO_ROOT / d, checkout / d, ignore=shutil.ignore_patterns("__pycache__"))
+                (checkout / rel).unlink()
+                home = self.root / ("home-" + rel.replace("/", "-"))
+                home.mkdir()
+                env = {"PATH": os.environ["PATH"], "HOME": str(home)}
+                res = subprocess.run(
+                    ["bash", str(checkout / "scripts" / "install_copilot.sh"), "--check"],
+                    cwd=str(self.root), env=env, text=True, capture_output=True,
+                )
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                self.assertIn(rel, res.stderr)
+                self.assertFalse((home / ".local").exists())
+
 
 class AntigravityInstallerTests(unittest.TestCase):
     def setUp(self):
@@ -257,6 +275,58 @@ class AntigravityInstallerTests(unittest.TestCase):
         res = self.run_installer("--check")
         self.assertEqual(res.returncode, 1)
         self.assertIn("unresolved tilde", res.stdout)
+
+    def test_invalid_skills_json_fixtures_fail_check(self):
+        self.assertEqual(self.run_installer().returncode, 0)
+        skills_json = self.home / ".gemini/config/skills.json"
+        anchor_skills = str(self.home / ".local/share/artifice/skills")
+        bad_payloads = (
+            "{not-json",
+            '[]',
+            '{"entries": "not-a-list"}',
+            '{"entries": [{}]}',
+            '{"entries": [{"path": 123}]}',
+            '{"entries": [{"path": ""}]}',
+            '{"entries": [{"path": "/wrong/skills"}]}',
+            '{"entries": [{"path": "relative/skills"}]}',
+        )
+        for payload in bad_payloads:
+            with self.subTest(payload=payload):
+                skills_json.write_text(payload, encoding="utf-8")
+                res = self.run_installer("--check")
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                self.assertIn("conflict:", res.stdout)
+        skills_json.unlink()
+        skills_json.symlink_to("/nonexistent/skills.json")
+        res = self.run_installer("--check")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("conflict:", res.stdout)
+        skills_json.unlink()
+        skills_json.write_text(
+            json.dumps({"entries": [{"path": "/other/skills"}, {"path": anchor_skills}]}),
+            encoding="utf-8",
+        )
+        res = self.run_installer("--check")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("correct-config:", res.stdout)
+
+    def test_missing_active_source_aborts_without_writes(self):
+        for rel in ("skills/ship-it/SKILL.md", "scripts/third-dispatch", "scripts/mistral_ocr.py"):
+            with self.subTest(missing=rel):
+                checkout = self.root / ("agy-missing-" + rel.replace("/", "-"))
+                for d in ("agents", "integrations", "skills", "scripts", "rules"):
+                    shutil.copytree(REPO_ROOT / d, checkout / d, ignore=shutil.ignore_patterns("__pycache__"))
+                (checkout / rel).unlink()
+                home = self.root / ("home-" + rel.replace("/", "-"))
+                home.mkdir()
+                env = {"PATH": os.environ["PATH"], "HOME": str(home)}
+                res = subprocess.run(
+                    ["bash", str(checkout / "scripts" / "install_antigravity.sh"), "--check"],
+                    cwd=str(self.root), env=env, text=True, capture_output=True,
+                )
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                self.assertIn(rel, res.stderr)
+                self.assertFalse((home / ".local").exists())
 
 
 class LintAndContractTests(unittest.TestCase):
