@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stderr
 import base64
 import datetime
 import io
@@ -372,8 +373,10 @@ class GitHubAppAuthTests(unittest.TestCase):
             ro_base.mkdir(mode=0o500)
             self.addCleanup(lambda: os.chmod(ro_base, 0o700))
             ro_env = dict(self.env, XDG_CACHE_HOME=str(ro_base))
-            self.assertEqual(self.auth.get_installation_token(cfg, env=ro_env), "ghs_tok_6")
-            self.auth.erase_cached_token(cfg, env=ro_env)
+            with redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(self.auth.get_installation_token(cfg, env=ro_env), "ghs_tok_6")
+                self.auth.erase_cached_token(cfg, env=ro_env)
+            self.assertIn("continuing uncached", err.getvalue())
 
             # Symlinked cache directory is rejected on read, write, and erase
             real_dir = self.root / "symlink-target"
