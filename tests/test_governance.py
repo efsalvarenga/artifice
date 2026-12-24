@@ -18,16 +18,16 @@ import lint  # noqa: E402
 
 
 class GovernanceInstallerTests(unittest.TestCase):
-    clients = ("copilot", "antigravity", "omp")
+    clients = ("copilot", "antigravity")
 
     def client_root(self, client, home):
-        return {"copilot": home / ".copilot", "antigravity": home / ".gemini", "omp": home / ".omp" / "agent"}[client]
+        return {"copilot": home / ".copilot", "antigravity": home / ".gemini"}[client]
 
     def override_var(self, client):
-        return {"copilot": "COPILOT_HOME", "antigravity": "GEMINI_HOME", "omp": "PI_CODING_AGENT_DIR"}[client]
+        return {"copilot": "COPILOT_HOME", "antigravity": "GEMINI_HOME"}[client]
 
     def policy_rel(self, client):
-        return {"copilot": "copilot-instructions.md", "antigravity": "config/AGENTS.md", "omp": "AGENTS.md"}[client]
+        return {"copilot": "copilot-instructions.md", "antigravity": "config/AGENTS.md"}[client]
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -196,9 +196,6 @@ class GovernanceInstallerTests(unittest.TestCase):
                 home = self.home(client)
                 if client == "copilot":
                     (home / ".copilot").symlink_to(settings)
-                elif client == "omp":
-                    (home / ".omp").mkdir()
-                    (home / ".omp/agent").symlink_to(settings)
                 else:
                     (home / ".gemini").mkdir()
                     (home / ".gemini/config").symlink_to(settings)
