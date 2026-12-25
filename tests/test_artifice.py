@@ -194,22 +194,28 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(self.run_installer(home=broken_home).returncode, 1)
 
     def test_missing_active_source_aborts_without_writes(self):
+        checkout = self.root / "copilot-checkout"
+        for d in ("agents", "integrations", "skills", "scripts", "rules"):
+            shutil.copytree(REPO_ROOT / d, checkout / d, ignore=shutil.ignore_patterns("__pycache__"))
+        stashed = self.root / "stashed-source"
         for rel in ("skills/third-dispatch/SKILL.md", "scripts/gh-bot", "scripts/mistral_ocr.py"):
             with self.subTest(missing=rel):
-                checkout = self.root / ("copilot-missing-" + rel.replace("/", "-"))
-                for d in ("agents", "integrations", "skills", "scripts", "rules"):
-                    shutil.copytree(REPO_ROOT / d, checkout / d, ignore=shutil.ignore_patterns("__pycache__"))
-                (checkout / rel).unlink()
-                home = self.root / ("home-" + rel.replace("/", "-"))
-                home.mkdir()
-                env = {"PATH": os.environ["PATH"], "HOME": str(home)}
-                res = subprocess.run(
-                    ["bash", str(checkout / "scripts" / "install_copilot.sh"), "--check"],
-                    cwd=str(self.root), env=env, text=True, capture_output=True,
-                )
+                target = checkout / rel
+                os.replace(target, stashed)
+                try:
+                    home = self.root / ("home-" + rel.replace("/", "-"))
+                    home.mkdir()
+                    env = {"PATH": os.environ["PATH"], "HOME": str(home)}
+                    res = subprocess.run(
+                        ["bash", str(checkout / "scripts" / "install_copilot.sh")],
+                        cwd=str(self.root), env=env, text=True, capture_output=True,
+                    )
+                finally:
+                    os.replace(stashed, target)
                 self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
                 self.assertIn(rel, res.stderr)
                 self.assertFalse((home / ".local").exists())
+                self.assertFalse((home / ".copilot").exists())
 
 
 class AntigravityInstallerTests(unittest.TestCase):
@@ -276,57 +282,104 @@ class AntigravityInstallerTests(unittest.TestCase):
         self.assertEqual(res.returncode, 1)
         self.assertIn("unresolved tilde", res.stdout)
 
-    def test_invalid_skills_json_fixtures_fail_check(self):
+    def test_skills_json_validation_fixtures(self):
         self.assertEqual(self.run_installer().returncode, 0)
         skills_json = self.home / ".gemini/config/skills.json"
         anchor_skills = str(self.home / ".local/share/artifice/skills")
+        repo_skills = str(REPO_ROOT.resolve() / "skills")
         bad_payloads = (
-            "{not-json",
-            '[]',
-            '{"entries": "not-a-list"}',
-            '{"entries": [{}]}',
-            '{"entries": [{"path": 123}]}',
-            '{"entries": [{"path": ""}]}',
-            '{"entries": [{"path": "/wrong/skills"}]}',
-            '{"entries": [{"path": "relative/skills"}]}',
+            ("{not-json", "not valid JSON"),
+            ("[]", "entries"),
+            ('{"entries": "not-a-list"}', "entries"),
+            ('{"entries": []}', "does not contain"),
+            ('{"entries": [{}]}', "entry 0"),
+            ('{"entries": [{"path": 123}]}', "entry 0"),
+            ('{"entries": [{"path": ""}]}', "entry 0"),
+            ('{"entries": [{"path": "   "}]}', "entry 0"),
+            ('{"entries": [{"path": "/wrong/skills"}]}', "does not contain"),
+            ('{"entries": [{"path": "relative/skills"}]}', "absolute path"),
+            (json.dumps({"entries": [{"path": "relative/skills"}, {"path": anchor_skills}]}), "absolute path"),
+            (json.dumps({"entries": [{"path": "   "}, {"path": anchor_skills}]}), "entry 0"),
         )
-        for payload in bad_payloads:
+        for payload, expected_text in bad_payloads:
             with self.subTest(payload=payload):
                 skills_json.write_text(payload, encoding="utf-8")
                 res = self.run_installer("--check")
                 self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
                 self.assertIn("conflict:", res.stdout)
-        skills_json.unlink()
-        skills_json.symlink_to("/nonexistent/skills.json")
+                self.assertIn(expected_text, res.stdout)
+
+        # Non-UTF-8 bytes report a read/encoding error, not invalid JSON.
+        skills_json.write_bytes(b"\xff\xfe")
         res = self.run_installer("--check")
         self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
-        self.assertIn("conflict:", res.stdout)
+        self.assertIn("could not be read as UTF-8", res.stdout)
+
+        # Dangling symlink and live symlink to valid JSON both report symlink conflict.
+        valid_target = self.root / "external-skills.json"
+        valid_target.write_text(json.dumps({"entries": [{"path": anchor_skills}]}), encoding="utf-8")
+        for target in ("/nonexistent/skills.json", str(valid_target)):
+            with self.subTest(symlink_target=target):
+                skills_json.unlink()
+                skills_json.symlink_to(target)
+                res = self.run_installer("--check")
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                self.assertIn("is a symlink", res.stdout)
+
+        # Directory at skills.json reports non-regular-file conflict.
         skills_json.unlink()
-        skills_json.write_text(
-            json.dumps({"entries": [{"path": "/other/skills"}, {"path": anchor_skills}]}),
-            encoding="utf-8",
-        )
+        skills_json.mkdir()
         res = self.run_installer("--check")
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertIn("correct-config:", res.stdout)
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("not a regular file", res.stdout)
+        skills_json.rmdir()
+
+        # Install mode also aborts with zero writes when skills.json conflicts.
+        bad_home = self.root / "install-conflict-home"
+        bad_config = bad_home / ".gemini/config"
+        bad_config.mkdir(parents=True)
+        (bad_config / "skills.json").write_text("{bad", encoding="utf-8")
+        res = self.run_installer(home=bad_home)
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertFalse((bad_home / ".local").exists())
+        self.assertFalse((bad_config / "agents").exists())
+
+        # Valid fixtures: multi-entry, repo_root/skills, trailing slash, and '~' in non-path field.
+        for payload in (
+            {"entries": [{"path": "/other/skills"}, {"path": anchor_skills}]},
+            {"entries": [{"path": repo_skills}]},
+            {"entries": [{"path": anchor_skills + "/"}]},
+            {"entries": [{"path": anchor_skills, "note": "not a ~ path"}]},
+        ):
+            with self.subTest(valid_payload=payload):
+                skills_json.write_text(json.dumps(payload), encoding="utf-8")
+                res = self.run_installer("--check")
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertIn("correct-config:", res.stdout)
 
     def test_missing_active_source_aborts_without_writes(self):
+        checkout = self.root / "agy-checkout"
+        for d in ("agents", "integrations", "skills", "scripts", "rules"):
+            shutil.copytree(REPO_ROOT / d, checkout / d, ignore=shutil.ignore_patterns("__pycache__"))
+        stashed = self.root / "stashed-source"
         for rel in ("skills/ship-it/SKILL.md", "scripts/third-dispatch", "scripts/mistral_ocr.py"):
             with self.subTest(missing=rel):
-                checkout = self.root / ("agy-missing-" + rel.replace("/", "-"))
-                for d in ("agents", "integrations", "skills", "scripts", "rules"):
-                    shutil.copytree(REPO_ROOT / d, checkout / d, ignore=shutil.ignore_patterns("__pycache__"))
-                (checkout / rel).unlink()
-                home = self.root / ("home-" + rel.replace("/", "-"))
-                home.mkdir()
-                env = {"PATH": os.environ["PATH"], "HOME": str(home)}
-                res = subprocess.run(
-                    ["bash", str(checkout / "scripts" / "install_antigravity.sh"), "--check"],
-                    cwd=str(self.root), env=env, text=True, capture_output=True,
-                )
+                target = checkout / rel
+                os.replace(target, stashed)
+                try:
+                    home = self.root / ("home-" + rel.replace("/", "-"))
+                    home.mkdir()
+                    env = {"PATH": os.environ["PATH"], "HOME": str(home)}
+                    res = subprocess.run(
+                        ["bash", str(checkout / "scripts" / "install_antigravity.sh")],
+                        cwd=str(self.root), env=env, text=True, capture_output=True,
+                    )
+                finally:
+                    os.replace(stashed, target)
                 self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
                 self.assertIn(rel, res.stderr)
                 self.assertFalse((home / ".local").exists())
+                self.assertFalse((home / ".gemini").exists())
 
 
 class LintAndContractTests(unittest.TestCase):

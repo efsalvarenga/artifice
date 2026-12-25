@@ -88,15 +88,21 @@ for ((i=0; i<${#destinations[@]}; i++)); do
 done
 
 skills_json="$gemini_config/skills.json"
-if [[ -f "$skills_json" && ! -L "$skills_json" ]]; then
-    if skills_msg=$(python3 - "$skills_json" "$anchor/skills" "$repo_root/skills" <<'PY'
+if [[ -L "$skills_json" ]]; then
+    printf 'conflict: %s is a symlink; Antigravity config must be a regular file.\n' "$skills_json"
+    errors=1
+elif [[ -f "$skills_json" ]]; then
+    python3 - "$skills_json" "$anchor/skills" "$repo_root/skills" <<'PY' || errors=1
 import json, os, sys
 
 path, anchor_skills, repo_skills = sys.argv[1:4]
 try:
     with open(path, "r", encoding="utf-8") as fh:
         data = json.load(fh)
-except (OSError, UnicodeError, ValueError) as exc:
+except (OSError, UnicodeError) as exc:
+    print(f"conflict: {path} could not be read as UTF-8 ({exc}).")
+    sys.exit(1)
+except ValueError as exc:
     print(f"conflict: {path} is not valid JSON ({exc}).")
     sys.exit(1)
 
@@ -104,32 +110,32 @@ if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
     print(f"conflict: {path} must be a JSON object with an 'entries' list.")
     sys.exit(1)
 
-expected = {os.path.normpath(anchor_skills), os.path.normpath(repo_skills)}
+norm_anchor = os.path.normpath(anchor_skills)
+norm_repo = os.path.normpath(repo_skills)
+expected = {norm_anchor, norm_repo}
 matched = False
 for idx, entry in enumerate(data["entries"]):
-    if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) or not entry["path"]:
+    if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) or not entry["path"].strip():
         print(f"conflict: {path} entry {idx} must be an object with a non-empty string 'path'.")
         sys.exit(1)
     entry_path = entry["path"]
-    if "~" in entry_path:
-        print(f"conflict: {path} contains unresolved tilde (~); Antigravity requires absolute paths.")
+    if entry_path.startswith("~"):
+        print(f"conflict: {path} entry {idx} contains unresolved tilde (~); Antigravity requires absolute paths.")
         sys.exit(1)
-    if os.path.isabs(entry_path) and os.path.normpath(entry_path) in expected:
+    if not os.path.isabs(entry_path):
+        print(f"conflict: {path} entry {idx} must use an absolute path.")
+        sys.exit(1)
+    if os.path.normpath(entry_path) in expected:
         matched = True
 
 if not matched:
-    print(f"conflict: {path} does not contain an entry path matching {anchor_skills} or {repo_skills}.")
+    targets = anchor_skills if norm_anchor == norm_repo else f"{anchor_skills} or {repo_skills}"
+    print(f"conflict: {path} does not contain an entry path matching {targets}.")
     sys.exit(1)
 
 print(f"correct-config: {path} configured with absolute skills path")
 PY
-    ); then
-        printf '%s\n' "$skills_msg"
-    else
-        printf '%s\n' "$skills_msg"
-        errors=1
-    fi
-elif [[ -e "$skills_json" || -L "$skills_json" ]]; then
+elif [[ -e "$skills_json" ]]; then
     printf 'conflict: %s exists and is not a regular file.\n' "$skills_json"
     errors=1
 else
