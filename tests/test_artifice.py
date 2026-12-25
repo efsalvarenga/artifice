@@ -530,11 +530,16 @@ class LintAndContractTests(unittest.TestCase):
             ok = root / "integrations/copilot/agents/ok.agent.md"
             ok.parent.mkdir(parents=True)
             ok.write_text("---\nname: ok\n---\n" + "line\n" * 50, encoding="utf-8")
-            big = root / "integrations/copilot/agents/big.agent.md"
-            big.parent.mkdir(parents=True, exist_ok=True)
-            big.write_text("---\nname: big\n---\n" + "line\n" * 61, encoding="utf-8")
             with patch.object(lint, "GLOBAL_AGENTS_MD", None), redirect_stdout(io.StringIO()):
+                self.assertEqual(lint.check_core_diet(str(root)), 0)
+            big = ok.parent / "big.agent.md"
+            big.write_text("---\nname: big\n---\n" + "line\n" * 61, encoding="utf-8")
+            out = io.StringIO()
+            with patch.object(lint, "GLOBAL_AGENTS_MD", None), redirect_stdout(out):
                 self.assertEqual(lint.check_core_diet(str(root)), 1)
+            lines = out.getvalue().splitlines()
+            self.assertTrue(any("Adapter diet exceeded" in line and "big.agent.md" in line for line in lines))
+            self.assertFalse(any("Adapter diet exceeded" in line and "ok.agent.md" in line for line in lines))
 
 
     def test_lint_allows_upstream_egm_design_doc_without_legacy_sections(self):
