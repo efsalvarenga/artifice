@@ -1,6 +1,6 @@
 # Artifice
 
-A curated, version-controlled collection of shared agent skills, procedures, and workflows for Google Antigravity, GitHub Copilot, and omp (oh-my-pi).
+A curated, version-controlled collection of shared agent skills, procedures, and workflows for Google Antigravity and GitHub Copilot.
 
 *Artifice* (English: the craft, the ingenious device; Portuguese *artífice*: the master craftsman, the architect of a work) serves as the centralised repository of capabilities mounted globally across all local development projects.
 
@@ -16,8 +16,7 @@ artifice/
 │   ├── code-reviewer/            # Principal Code Reviewer ("The Gatekeeper")
 │   └── developer-coach/          # Principal Developer Coach ("The Catalyst")
 ├── integrations/
-│   ├── copilot/agents/           # Thin Copilot adapters delegating to canonical roles
-│   └── omp/agents/               # Thin omp task-agent adapters delegating to canonical roles
+│   └── copilot/agents/           # Thin Copilot adapters delegating to canonical roles
 ├── docs/
 │   ├── designs/                  # Design specifications (001–004 and 006 are legacy historical records from the retired internal EGM format)
 │   ├── reviews/                  # Goldfish reviews (001–004 and 006 are legacy historical records from the retired internal EGM format)
@@ -29,7 +28,6 @@ artifice/
 │   ├── github_app_auth.py        # Zero-dependency GitHub App JWT/token minter, cache, and Git/gh exec helper
 │   ├── install_antigravity.sh    # Non-overwriting personal Antigravity symlink installer
 │   ├── install_copilot.sh        # Non-overwriting personal Copilot symlink installer
-│   ├── install_omp.sh            # Non-overwriting personal omp (oh-my-pi) installer
 │   ├── lint.py                   # Unified static governance & Core Diet linter
 │   ├── lint.sh                   # Execution wrapper for lint.py
 │   ├── mistral_ocr.py            # Mistral OCR document extraction utility
@@ -130,7 +128,7 @@ Existing instruction files, byte-identical copies, directories and mismatched or
 
 Client-root overrides must be normalised absolute paths, without dot, parent or doubled-slash components, and cannot point inside the checkout or resource anchor. Known non-writable parents block new registrations before writes; already-correct readable registrations can be checked without write permission. Policy-symlink Markdown links are checked from the physical policy directory.
 
-Filesystem registration is not proof that a client loaded the policy; confirm policy loading in a fresh session per the [approved runtime matrix](docs/designs/005_shared_governance_and_commit_provenance.md#fresh-client-acceptance). Default-home Antigravity, `omp`-via-Paseo, and VS Code Copilot are verified (issues `#19` and `#34`, closed); default-home GitHub Copilot app support is only partially observed (see [Integration with Copilot](#integration-with-copilot)); relocated client combinations remain installer-test-only unless separately runtime-verified. Issue `#23` closed after auditing `~/.gemini/config` with nothing to migrate; personal client files remain unmanaged.
+Filesystem registration is not proof that a client loaded the policy; confirm policy loading in a fresh session per the [approved runtime matrix](docs/designs/005_shared_governance_and_commit_provenance.md#fresh-client-acceptance). Default-home Antigravity and VS Code Copilot are verified (issues `#19` and `#34`, closed); default-home GitHub Copilot app support is only partially observed (see [Integration with Copilot](#integration-with-copilot)); relocated client combinations remain installer-test-only unless separately runtime-verified. Issue `#23` closed after auditing `~/.gemini/config` with nothing to migrate; personal client files remain unmanaged.
 
 ## External Prerequisites (Upstream EGM)
 
@@ -184,13 +182,6 @@ Copilot's symlink paths are discovery addresses, not resource bases. Resolve lin
 
 In the GitHub Copilot app (default `$HOME/.copilot`, version unrecorded, distinct from [Design 005's runtime matrix](docs/designs/005_shared_governance_and_commit_provenance.md#fresh-client-acceptance) rows for `Copilot CLI` and `VS Code Copilot`), Artifice skill invocation and agent discovery have been observed in a consuming repository. Although the session exposes instruction text, that text can come from other instruction sources; without native file-level diagnostics, policy loading from `~/.copilot/copilot-instructions.md` remains unverified (`bash scripts/install_copilot.sh --check` verifies symlink registration only).
 
-## Integration with omp (oh-my-pi / Paseo)
+## Retired Integrations
 
-Install the user-level symlinks and skills configuration once from any working directory:
-
-```bash
-bash scripts/install_omp.sh
-bash scripts/install_omp.sh --check
-```
-
-The installer resolves the active omp agent directory (`PI_CODING_AGENT_DIR`, else `~/.omp/profiles/$OMP_PROFILE/agent` when `OMP_PROFILE` is set, else `~/.omp/agent`), validates the anchor (`$HOME/.local/share/artifice`), and registers `AGENTS.md` and `agents` symlinks in that agent directory. Skills are mounted through the `skills.customDirectories` entry in `config.yml`, not a `skills` symlink, so omp's native user-skill writes stay local: on a fresh machine the file is created from a minimal template, and an existing file is never modified — a missing entry is a conflict that prints the exact three-line YAML snippet to add manually. Thin adapters in `integrations/omp/agents/` carry omp-native frontmatter and delegate to the canonical `agents/<role>/agent.md` bodies. Start a fresh omp session after installation to refresh discovery.
+The `omp` (`oh-my-pi`) interactive client harness integration was retired in [issue #78](https://github.com/efsalvarenga/artifice/issues/78) with no replacement client (Google Antigravity and GitHub Copilot remain the supported harnesses). Separately, headless `omp-dispatch` offload ([Design 011](docs/designs/011_omp_dispatch_cli.md)) was superseded by [`third-dispatch`](skills/third-dispatch/SKILL.md) under [Design 013](docs/designs/013_third_dispatch_cli.md). Repository scripts do not uninstall or remove personal `omp` files; if you previously installed it, check `~/.omp/agent/`, `~/.omp/profiles/<profile>/agent/`, or any custom `PI_CODING_AGENT_DIR` directory manually to remove the `AGENTS.md` and `agents` symlinks and either drop the `skills.customDirectories` entry pointing at `~/.local/share/artifice/skills` from `config.yml` or delete `config.yml` if it still contains only `# omp agent configuration (managed by artifice install_omp.sh)`. Keep the shared `~/.local/share/artifice` anchor if you still use Antigravity or Copilot.

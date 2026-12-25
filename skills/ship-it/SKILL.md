@@ -30,7 +30,7 @@ Resolve and export `ARTIFICE_ROOT` from its explicit value, otherwise `$HOME/.lo
 ## 2. P1 — Grill-Me
 
 1. Interrogate scope, non-goals, invariants, failure modes, design-doc need (design 002 1A); record decisions; scope change re-opens.
-2. Design doc needed → EGM probe: plugin registration present (agy: `~/.gemini/config/plugins/egm/plugin.json`; omp: `~/.omp/plugins/installed_plugins.json` containing `egm@egm`; copilot: locally confirmed EGM skills dir, upstream `--plugin-dir` checkout) AND `skills/egm-review-loop/SKILL.md` readable under the plugin root. Pass → `/egm-brainstorm` → `/egm-draft` → `/egm-review` → `/egm-review-loop` → `/egm-resolve` to Stage 9 (Implementation Readiness); loop ending without Stage 9 → escalate unless you waive. Fail → logged fallback.
+2. Design doc needed → EGM probe: plugin registration present (agy: `~/.gemini/config/plugins/egm/plugin.json`; copilot: locally confirmed EGM skills dir, upstream `--plugin-dir` checkout) AND `skills/egm-review-loop/SKILL.md` readable under the plugin root. Pass → `/egm-brainstorm` → `/egm-draft` → `/egm-review` → `/egm-review-loop` → `/egm-resolve` to Stage 9 (Implementation Readiness); loop ending without Stage 9 → escalate unless you waive. Fail → logged fallback.
 
 ## 3. P2 — Implement
 

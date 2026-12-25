@@ -1,12 +1,12 @@
 # GitHub App Bot Identity Setup
 
-This guide sets up a dedicated GitHub App (`<app-slug>[bot]`) so local coding agents (Antigravity / `agy`, oh-my-pi / `omp`, and GitHub Copilot) commit, push, and open pull requests under a bot identity while human review, approval, and merging stay isolated under your personal GitHub account.
+This guide sets up a dedicated GitHub App (`<app-slug>[bot]`) so local coding agents (Antigravity / `agy` and GitHub Copilot) commit, push, and open pull requests under a bot identity while human review, approval, and merging stay isolated under your personal GitHub account.
 
 Design specification: [010_github_app_bot_identity.md](designs/010_github_app_bot_identity.md) (issue [#63](https://github.com/efsalvarenga/artifice/issues/63)).
 
 ## Prerequisites
 
-* Artifice installed at `$HOME/.local/share/artifice` (via `scripts/install_{antigravity,copilot,omp}.sh`) or `ARTIFICE_ROOT` exported to your Artifice checkout.
+* Artifice installed at `$HOME/.local/share/artifice` (via `scripts/install_{antigravity,copilot}.sh`) or `ARTIFICE_ROOT` exported to your Artifice checkout.
 * Python 3.8+ (standard library only; no third-party packages).
 * `openssl` CLI on `PATH` and POSIX `/dev/fd` support (Linux/macOS).
 * Git >= 2.31 (required for `GIT_CONFIG_COUNT` in `exec` and `--worktree` config).

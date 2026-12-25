@@ -38,19 +38,12 @@ COPILOT_TOOLS = {
     "developer-coach": {"read", "search", "edit", "execute", "web"},
 }
 
-OMP_TOOLS = {
-    "code-author": {"read", "grep", "glob", "edit", "write", "bash", "send_message", "task", "wait", "todo"},
-    "code-reviewer": {"read", "grep", "glob", "bash", "send_message", "task", "wait", "todo"},
-    "developer-coach": {"read", "grep", "glob", "bash", "web_search", "send_message"},
-}
-
 # Antigravity resolves these aliases to the canonical tool name (issue #49 executor failure).
 TOOL_ALIASES = {"view_file": "read_file"}
 ADAPTER_LINE_LIMIT = 60
 
 ADAPTER_SPECS = {
     "copilot": {"suffix": ".agent.md", "tools": COPILOT_TOOLS, "label": "Copilot"},
-    "omp": {"suffix": ".md", "tools": OMP_TOOLS, "label": "omp"},
 }
 SKIP_DIRS = (".git", "node_modules", ".system_generated")
 
@@ -204,10 +197,6 @@ def _check_adapter(path: str, header: list, body: str, spec: dict) -> int:
 
 def check_copilot_adapter(path: str, header: list, body: str) -> int:
     return _check_adapter(path, header, body, ADAPTER_SPECS["copilot"])
-
-
-def check_omp_adapter(path: str, header: list, body: str) -> int:
-    return _check_adapter(path, header, body, ADAPTER_SPECS["omp"])
 
 
 KEY_RE = re.compile(
