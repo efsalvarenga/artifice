@@ -80,10 +80,10 @@ This reference defines the formal evaluation rubric used by the **Principal Code
 * **What to Check:**
   * Is all written text (comments, docs, UI strings, commit messages) in **British English**?
   * If external LLM APIs are invoked, do their prompts mandate British English output?
-  * In repositories whose own rules declare lore, narrative, or worldbuilding constraints, are world lore and creative elements authored or approved by humans (no AI-hallucinated worldbuilding)?
+  * In repositories whose own rules declare narrative sovereignty, creative-lore, or worldbuilding constraints, are world lore and creative elements authored or approved by humans (no AI-hallucinated worldbuilding)?
 * **Blocking Triggers:**
   * American English spelling in documentation or user-facing copy.
-  * Autonomous invention of major creative lore in repositories declaring narrative sovereignty.
+  * Autonomous invention of creative lore in repositories declaring narrative sovereignty, creative-lore, or worldbuilding constraints.
 
 ## 2. Conventional Comments Specification
 

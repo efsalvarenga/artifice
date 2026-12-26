@@ -726,38 +726,52 @@ class LintAndContractTests(unittest.TestCase):
         # Live artifice checkout: real invariants from rules/global-agents.md, <= 40 lines, zero RPG lore.
         live = build_review_dossier.build_dossier(str(REPO_ROOT))
         self.assertLessEqual(len(live.splitlines()), 40)
-        self.assertIn("rules/global-agents.md", live)
-        self.assertIn("Approval & Git", live)
-        self.assertIn("Commit Provenance", live)
+        self.assertIn("Discovered rule sources: rules/global-agents.md", live)
+        self.assertLess(live.index("Discovered rule sources:"), live.index("> Directives:"))
+        self.assertIn("**Approval & Git:**", live)
+        self.assertIn("**Commit Provenance:**", live)
+        self.assertNotIn("Git Operations (artifice):", live)
         self.assertNotIn("Narrative Sovereignty", live)
         self.assertNotIn("world lore", live)
 
-        # CLI rejects retired --files flag cleanly.
+        # CLI rejects retired --files flag cleanly and succeeds with exit 0 on a valid root.
         cli = subprocess.run(
             [sys.executable, str(REPO_ROOT / "scripts/build_review_dossier.py"), str(REPO_ROOT), "--files", "a.py"],
             text=True, capture_output=True,
         )
         self.assertEqual(cli.returncode, 2)
+        self.assertIn("--files", cli.stderr)
+        cli_ok = subprocess.run(
+            [sys.executable, str(REPO_ROOT / "scripts/build_review_dossier.py"), str(REPO_ROOT)],
+            text=True, capture_output=True,
+        )
+        self.assertEqual(cli_ok.returncode, 0, cli_ok.stderr)
+        self.assertIn("Repository Invariant Dossier:", cli_ok.stdout)
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            # Hardcoded sibling repo names receive no special-case branches.
+            # Hardcoded sibling repo names receive no special-case branches; no-Git repo gets neutral fallback.
             for name in ("arete-app", "emergent-sim"):
                 sibling = root / name
                 sibling.mkdir()
                 out = build_review_dossier.build_dossier(str(sibling))
                 self.assertNotIn("Data Integrity (arete)", out)
+                self.assertNotIn("Git Boundary (arete)", out)
                 self.assertNotIn("Simulation Decoupling (emergent)", out)
+                self.assertNotIn("Lore Placeholders (emergent)", out)
                 self.assertNotIn("Narrative Sovereignty", out)
+                self.assertIn(f"Git Operations ({name}):", out)
+                self.assertIn("Follow active permissions", out)
 
-            # Multi-rule discovery follows deterministic precedence and enables lore only when declared.
+            # Full 6-location scan/emission order incl. .agents/AGENTS.md, hyphenated lore trigger, and Git suppression.
             proj = root / "narrative-repo"
             (proj / ".agents" / "rules").mkdir(parents=True)
             (proj / ".github").mkdir(parents=True)
             (proj / "rules").mkdir(parents=True)
             (proj / "AGENTS.md").write_text("# Root\n\n* **Primary rule:** First.\n", encoding="utf-8")
+            (proj / ".agents" / "AGENTS.md").write_text("# Agents\n\n* **Nested rule:** Nested.\n", encoding="utf-8")
             (proj / ".agents" / "rules" / "02-second.md").write_text(
-                "# Lore\n\nRespect human worldbuilding constraints.\n\n* **Second rule:** B.\n",
+                "# Lore\n\nRespect human creative-lore constraints and git hygiene.\n\n* **Second rule:** B.\n",
                 encoding="utf-8",
             )
             (proj / ".agents" / "rules" / "01-first.md").write_text("# First\n\n* **Alpha rule:** A.\n", encoding="utf-8")
@@ -768,11 +782,83 @@ class LintAndContractTests(unittest.TestCase):
             dossier = build_review_dossier.build_dossier(str(proj))
             self.assertLessEqual(len(dossier.splitlines()), 40)
             self.assertIn("Narrative Sovereignty", dossier)
-            self.assertLess(dossier.index("Primary rule"), dossier.index("Alpha rule"))
-            self.assertLess(dossier.index("Alpha rule"), dossier.index("Second rule"))
-            self.assertLess(dossier.index("Second rule"), dossier.index("Copilot rule"))
-            self.assertLess(dossier.index("Copilot rule"), dossier.index("Gemini rule"))
-            self.assertLess(dossier.index("Gemini rule"), dossier.index("Global rule"))
+            self.assertNotIn("Git Operations (narrative-repo):", dossier)
+            order = [
+                "Primary rule",
+                "Nested rule",
+                "Alpha rule",
+                "Second rule",
+                "Copilot rule",
+                "Gemini rule",
+                "Global rule",
+            ]
+            positions = [dossier.index(label) for label in order]
+            self.assertEqual(positions, sorted(positions))
+
+            # Symlink dedup in-repo and rejection of out-of-repo symlink targets.
+            outside = root / "outside.md"
+            outside.write_text("# Secret\n\n* **Leaked rule:** No.\n", encoding="utf-8")
+            sym_repo = root / "symlink-repo"
+            (sym_repo / ".agents" / "rules").mkdir(parents=True)
+            real_rule = sym_repo / "AGENTS.md"
+            real_rule.write_text("# Root\n\n* **Real rule:** Keep once.\n", encoding="utf-8")
+            (sym_repo / ".agents" / "rules" / "01-dup.md").symlink_to(real_rule)
+            (sym_repo / ".agents" / "rules" / "02-escape.md").symlink_to(outside)
+            sym_dossier = build_review_dossier.build_dossier(str(sym_repo))
+            self.assertEqual(sym_dossier.count("**Real rule:**"), 1)
+            self.assertNotIn("Leaked rule", sym_dossier)
+
+            # Cross-file dedup normalises '- **' vs '* **' before applying per-file (8) and total (12) caps.
+            cap_repo = root / "cap-repo"
+            (cap_repo / ".agents" / "rules").mkdir(parents=True)
+            first_bullets = "\n".join(f"- **Item {i}:** val." for i in range(1, 11))
+            second_bullets = "\n".join(
+                [f"* **Item {i}:**  val." for i in range(1, 6)]
+                + [f"* **Extra {i}:** val." for i in range(1, 8)]
+            )
+            (cap_repo / "AGENTS.md").write_text(f"# A\n\n{first_bullets}\n", encoding="utf-8")
+            (cap_repo / ".agents" / "rules" / "01-b.md").write_text(f"# B\n\n{second_bullets}\n", encoding="utf-8")
+            cap_dossier = build_review_dossier.build_dossier(str(cap_repo))
+            bullet_lines = [line for line in cap_dossier.splitlines() if line.startswith("* **Item ") or line.startswith("* **Extra ")]
+            self.assertEqual(len(bullet_lines), 12)
+            self.assertEqual(sum(1 for line in bullet_lines if line.startswith("* **Item ")), 8)
+            self.assertEqual(sum(1 for line in bullet_lines if line.startswith("* **Extra ")), 4)
+
+            # Fenced code blocks, HTML comments, and negated lore phrases do not trigger invariants or lore.
+            noise_repo = root / "noise-repo"
+            noise_repo.mkdir()
+            (noise_repo / "AGENTS.md").write_text(
+                "# Noise\n\n"
+                "## Data Models\n\nDatabase schema notes.\n\n"
+                "This repo has no narrative-sovereignty rules and does not involve worldbuilding.\n\n"
+                "```markdown\n* **Fake rule:** inside fence.\nRespect creative-lore.\n```\n\n"
+                "<!-- * **Comment rule:** hidden. worldbuilding -->\n",
+                encoding="utf-8",
+            )
+            noise_dossier = build_review_dossier.build_dossier(str(noise_repo))
+            self.assertNotIn("Data Models", noise_dossier)
+            self.assertNotIn("Fake rule", noise_dossier)
+            self.assertNotIn("Comment rule", noise_dossier)
+            self.assertNotIn("Narrative Sovereignty", noise_dossier)
+
+            # Unreadable rule file logs a warning to stderr and is skipped consistently.
+            unreadable_repo = root / "unreadable-repo"
+            unreadable_repo.mkdir()
+            blocked = unreadable_repo / "AGENTS.md"
+            blocked.write_text("# Lore\n\nRespect worldbuilding.\n\n* **Hidden:** x.\n", encoding="utf-8")
+            os.chmod(blocked, 0o000)
+            try:
+                if os.access(blocked, os.R_OK):
+                    self.skipTest("Filesystem permits reading chmod 000 files")
+                buf = io.StringIO()
+                with redirect_stderr(buf):
+                    unreadable_dossier = build_review_dossier.build_dossier(str(unreadable_repo))
+                self.assertIn("Warning:", buf.getvalue())
+                self.assertNotIn("Narrative Sovereignty", unreadable_dossier)
+                self.assertNotIn("Hidden", unreadable_dossier)
+                self.assertNotIn("Discovered rule sources:", unreadable_dossier)
+            finally:
+                os.chmod(blocked, 0o600)
 
     def test_find_markdown_files_includes_github_and_skips_forbidden_dirs(self):
         with tempfile.TemporaryDirectory() as tmp:
