@@ -33,7 +33,7 @@ class ProvenanceTests(unittest.TestCase):
         cls._template_root = Path(cls._template_tmp.name).resolve()
         cls._template_repo = cls._template_root / "project"
         cls._template_repo.mkdir()
-        # Shared immutable empty hooks directory inherited by copied test repos.
+        # Shared empty hooks directory (kept empty by convention), referenced via core.hooksPath by copied repos.
         hooks = cls._template_root / "empty hooks"
         hooks.mkdir()
         home = cls._template_root / "home"

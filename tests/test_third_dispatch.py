@@ -136,14 +136,13 @@ class ThirdDispatchTestBase(unittest.TestCase):
                 fh.write("standard %s\n" % name)
         with open(os.path.join(cls._template_egm, "plugin.json"), "w") as fh:
             json.dump({"name": "egm", "version": "0.1.1"}, fh)
-        env = dict(
-            os.environ,
+        env = td.git_env()
+        env.update(
             HOME=template_home,
             GIT_CONFIG_NOSYSTEM="1",
             GIT_CONFIG_GLOBAL=os.devnull,
         )
-        env.pop("GIT_DIR", None)
-        env.pop("GIT_WORK_TREE", None)
+        env.pop("XDG_CONFIG_HOME", None)
         subprocess.run(["git", "init", "-q", cls._template_repo], check=True, env=env)
         subprocess.run(["git", "-C", cls._template_repo, "-c", "user.email=t@t", "-c", "user.name=t",
                         "commit", "-q", "--allow-empty", "-m", "init"], check=True, env=env)
@@ -558,7 +557,7 @@ class ReadOnlyWorkloadTests(ThirdDispatchTestBase):
         # CliError maps to exit code 2 at the CLI boundary in main().
         line_count = len(Path(self.repo, "design.md").read_text(encoding="utf-8").splitlines())
         with self.assertRaises(td.CliError):
-            td.validate_range("9-99", line_count, "--feature-range")
+            td.validate_range(f"1-{line_count + 1}", line_count, "--feature-range")
 
     def test_invalid_trace_id_exits_2(self):
         # CliError maps to exit code 2 at the CLI boundary in main().
