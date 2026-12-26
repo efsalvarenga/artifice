@@ -1,31 +1,47 @@
 #!/usr/bin/env python3
 """Sanitise and idempotently post Artifice review comments to GitHub PRs.
 
-Routes exclusively through scripts/gh-bot when a GitHub App bot profile is
-configured (matching scripts/github_app_auth.py resolution), and fails closed
-when bot environment variables are set but invalid/missing, when scripts/gh-bot
-is missing or non-executable, or when no bot profile is visible unless
---allow-human-gh is passed explicitly.
+GitHub App bot routing (mirrors scripts/github_app_auth.py):
+  - Explicit ARTIFICE_GH_APP_* env vars pointing to a missing or invalid profile
+    ALWAYS fail closed (even if --allow-human-gh is passed).
+  - A resolved profile when scripts/gh-bot is missing, non-executable, or
+    uninspectable (OSError/EACCES) ALWAYS fails closed (even with
+    --allow-human-gh).
+  - Only when NO bot profile is configured or visible (verify outside a
+    sandbox first) does --allow-human-gh opt into plain gh.
 
-Bot resolution environment variables:
+Bot resolution environment variables (precedence top to bottom):
   ARTIFICE_GH_APP_CONFIG      Explicit profile JSON path (highest precedence)
-  ARTIFICE_GH_APP_PROFILE     Profile name matching ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$
   ARTIFICE_GH_APP_CONFIG_DIR  Config root containing github-apps/<profile>.json
-  XDG_CONFIG_HOME             Fallback root (<dir>/artifice/github-apps/<profile>.json)
+  XDG_CONFIG_HOME             Fallback root (<dir>/artifice/github-apps/<profile>.json;
+                              alone, does not mark explicit bot env)
+  HOME                        Final fallback (~/.config/artifice/github-apps/<profile>.json)
+  ARTIFICE_GH_APP_PROFILE     Profile name (default: default), matching
+                              ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$
 
-Trace ID pattern:
-  ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ (trailing newlines rejected)
+Idempotency & sanitisation:
+  - Trace ID pattern: ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ (trailing newlines rejected).
+  - Anchored <!-- artifice-review:<trace_id> --> lookup checks bot login
+    case-insensitively and fails closed on missing/null user.login when the
+    active bot profile defines app_slug (skipped if app_slug is absent or
+    under --allow-human-gh).
+  - Redacts the resolved $HOME path (literal and percent-encoded), /home/<user>
+    and /Users/<user> paths (including mixed %2F forms), file:// schemes, and
+    conversation:// tokens (preserving closing Markdown link delimiters).
+  - Retries transient failures at most twice (1s, 2s backoff; 30s subprocess
+    timeout), re-checking comment lookup once (0 nested retries) before
+    retrying POST and switching to PATCH if already created.
 
 Run log:
   Appends sanitised JSONL entries to <repo-dir>/.artifice-review-log.jsonl only
   when gitignored; otherwise falls back to
-  $XDG_CACHE_HOME/artifice/review-comment/artifice-review-log.jsonl (when
+  $XDG_CACHE_HOME/artifice/review-comment/artifice-review-log.jsonl (only when
   XDG_CACHE_HOME is absolute) or $HOME/.cache/artifice/review-comment/artifice-review-log.jsonl.
 
 Exit codes:
   0  Comment created or updated (log I/O failure emits a warning on stderr)
   1  Runtime, I/O, lookup, JSON, auth/bot, or GitHub API failure
-  2  CLI argument or input validation error (ValueError / argparse)
+  2  CLI argument or input validation error (e.g. bad --trace-id, --repo, or --pr < 1)
 """
 
 from __future__ import annotations
@@ -42,6 +58,7 @@ import subprocess
 import sys
 import time
 from typing import Callable, Mapping, Optional
+import urllib.parse
 
 TRACE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 PROFILE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
@@ -58,7 +75,9 @@ BOT_ENV_VARS = (
 )
 
 _TRANSIENT_STDERR_RE = re.compile(
-    r"\b(?:429|50[0234])\b|rate limit|secondary rate limit|abuse detection|"
+    r"\bHTTP(?:/[\d.]+)?\s+(?:429|50[0234])\b|"
+    r"\bstatus(?:\s+code)?[:=\s]+(?:429|50[0234])\b|"
+    r"rate limit|secondary rate limit|abuse detection|"
     r"timed out|connection reset|temporary failure|bad gateway|"
     r"service unavailable|unexpected eof",
     re.IGNORECASE,
@@ -66,21 +85,27 @@ _TRANSIENT_STDERR_RE = re.compile(
 
 
 def sanitise_text(text: str, env: Optional[Mapping[str, str]] = None) -> str:
-    """Redact the resolved $HOME path, user home paths, file:// schemes, and conversation:// tokens."""
+    """Redact the resolved $HOME path, user/home paths (incl. percent-encoded), file:// schemes, and conversation:// tokens."""
     active = os.environ if env is None else env
     home = active.get("HOME") or os.path.expanduser("~")
-    out = text
+    out = re.sub(r"file://(?:localhost)?", "", text, flags=re.IGNORECASE)
     candidates = []
     for raw in (home, os.path.realpath(home)):
         cleaned = (raw or "").rstrip("/")
         if cleaned and cleaned != "/":
             candidates.append(cleaned)
     for candidate in sorted(set(candidates), key=len, reverse=True):
-        pattern = re.escape(candidate) + r"(?=$|[/\\:\s\"'`<>)\],;?#])"
-        out = re.sub(pattern, "~", out)
-    out = re.sub(r"(?:/Users|/home)/[A-Za-z0-9._%-]+", "~", out, flags=re.IGNORECASE)
-    out = re.sub(r"%2F(?:Users|home)%2F[A-Za-z0-9._%-]+", "~", out, flags=re.IGNORECASE)
-    out = re.sub(r"file://(?:localhost)?", "", out, flags=re.IGNORECASE)
+        literal_re = r"(?<![A-Za-z0-9._/-])" + re.escape(candidate) + r"(?=$|[/\\:\s\"'`<>)\],;?#%])"
+        out = re.sub(literal_re, "~", out, flags=re.IGNORECASE)
+        encoded = urllib.parse.quote(candidate, safe="")
+        encoded_re = r"(?<![A-Za-z0-9._-])" + re.escape(encoded) + r"(?=$|%2[Ff]|%5[Cc]|[/\\:\s\"'`<>)\],;?#])"
+        out = re.sub(encoded_re, "~", out, flags=re.IGNORECASE)
+    out = re.sub(
+        r"(?:/|%2F)(?:Users|home)(?:/|%2F)(?:[A-Za-z0-9._-]|%(?!2[Ff]|5[Cc])[0-9A-Fa-f]{2})+",
+        "~",
+        out,
+        flags=re.IGNORECASE,
+    )
     out = re.sub(r"conversation://[^\s\"'`<>)\]]+", "[conversation]", out, flags=re.IGNORECASE)
     return out
 
@@ -134,15 +159,6 @@ def resolve_bot_config_path(env: Optional[Mapping[str, str]] = None) -> tuple[Pa
     return cfg_file, explicit_env
 
 
-def bot_profile_configured(env: Optional[Mapping[str, str]] = None) -> bool:
-    """Return True if a GitHub App bot profile file exists for the active env."""
-    try:
-        cfg_file, _ = resolve_bot_config_path(env)
-    except RuntimeError:
-        return False
-    return cfg_file.is_file()
-
-
 def _expected_bot_author(env: Optional[Mapping[str, str]] = None) -> Optional[str]:
     try:
         cfg_file, _ = resolve_bot_config_path(env)
@@ -164,13 +180,26 @@ def resolve_gh_cli(
     env: Optional[Mapping[str, str]] = None,
     allow_human_gh: bool = False,
 ) -> list[str]:
-    """Select scripts/gh-bot when configured; fail closed unless allow_human_gh is True."""
+    """Select scripts/gh-bot when configured; allow plain gh only when unconfigured and allow_human_gh=True."""
     active = os.environ if env is None else env
     base = Path(__file__).resolve().parent if script_dir is None else script_dir
     gh_bot = base / "gh-bot"
     cfg_file, explicit_env = resolve_bot_config_path(active)
-    if cfg_file.is_file():
-        if not (gh_bot.is_file() and os.access(gh_bot, os.X_OK)):
+    try:
+        cfg_exists = cfg_file.is_file()
+    except OSError as exc:
+        raise RuntimeError(
+            f"Cannot inspect GitHub App bot profile {sanitise_text(str(cfg_file), active)}: "
+            f"{sanitise_text(str(exc), active)}"
+        ) from exc
+    if cfg_exists:
+        try:
+            bot_ok = gh_bot.is_file() and os.access(gh_bot, os.X_OK)
+        except OSError as exc:
+            raise RuntimeError(
+                f"Cannot inspect {sanitise_text(str(gh_bot), active)}: {sanitise_text(str(exc), active)}"
+            ) from exc
+        if not bot_ok:
             raise RuntimeError(
                 f"GitHub App bot profile found at {sanitise_text(str(cfg_file), active)} "
                 f"but {sanitise_text(str(gh_bot), active)} is missing or not executable."
@@ -183,7 +212,8 @@ def resolve_gh_cli(
         )
     if not allow_human_gh:
         raise RuntimeError(
-            "No GitHub App bot profile found (sandboxed shells may hide ~/.config/artifice/). "
+            "No GitHub App bot profile found (sandboxed shells may hide "
+            "~/.config/artifice/ or $XDG_CONFIG_HOME/artifice/). "
             "Verify outside the sandbox or pass --allow-human-gh explicitly."
         )
     return ["gh"]
@@ -224,23 +254,15 @@ def _default_runner(
             env=dict(env) if env is not None else None,
             cwd=cwd,
         )
-    except (FileNotFoundError, PermissionError) as exc:
+    except FileNotFoundError as exc:
         return subprocess.CompletedProcess(argv, 127, stdout="", stderr=str(exc))
+    except PermissionError as exc:
+        return subprocess.CompletedProcess(argv, 126, stdout="", stderr=str(exc))
     except subprocess.TimeoutExpired as exc:
         stderr = _coerce_text(exc.stderr) or f"timed out after {DEFAULT_TIMEOUT_SECONDS}s"
         return subprocess.CompletedProcess(argv, 124, stdout=_coerce_text(exc.stdout), stderr=stderr)
-
-
-def _invoke_runner(
-    exec_fn: Callable[..., subprocess.CompletedProcess],
-    argv: list[str],
-    input_text: Optional[str] = None,
-    env: Optional[Mapping[str, str]] = None,
-    cwd: Optional[str] = None,
-) -> subprocess.CompletedProcess:
-    if cwd is not None:
-        return exec_fn(argv, input_text=input_text, env=env, cwd=cwd)
-    return exec_fn(argv, input_text=input_text, env=env)
+    except OSError as exc:
+        return subprocess.CompletedProcess(argv, 126, stdout="", stderr=str(exc))
 
 
 def _is_transient_failure(res: subprocess.CompletedProcess) -> bool:
@@ -262,16 +284,19 @@ def _run_with_retry(
 ) -> subprocess.CompletedProcess:
     exec_fn = _default_runner if runner is None else runner
     retries = max(0, max_retries)
-    last = None
     for attempt in range(retries + 1):
-        last = _invoke_runner(exec_fn, argv, input_text=input_text, env=env, cwd=cwd)
-        if last.returncode == 0:
-            return last
-        if attempt < retries and _is_transient_failure(last):
+        res = exec_fn(argv, input_text=input_text, env=env, cwd=cwd)
+        if res.returncode == 0:
+            return res
+        if attempt < retries and _is_transient_failure(res):
             sleep_fn(float(2 ** attempt))
             continue
-        return last
-    return last
+        return res
+    raise AssertionError("unreachable")
+
+
+def _repo_view_argv(gh_cmd: list[str]) -> list[str]:
+    return gh_cmd + ["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"]
 
 
 def resolve_repo_slug(
@@ -281,13 +306,15 @@ def resolve_repo_slug(
     runner: Optional[Callable[..., subprocess.CompletedProcess]] = None,
     sleep_fn: Callable[[float], None] = time.sleep,
     env: Optional[Mapping[str, str]] = None,
+    max_retries: int = MAX_RETRIES,
 ) -> str:
     if explicit_repo:
         return validate_repo_slug(explicit_repo)
     res = _run_with_retry(
-        gh_cmd + ["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
+        _repo_view_argv(gh_cmd),
         runner=runner,
         sleep_fn=sleep_fn,
+        max_retries=max_retries,
         env=env,
         cwd=repo_dir,
     )
@@ -310,13 +337,17 @@ def find_existing_comment_id(
     sleep_fn: Callable[[float], None] = time.sleep,
     env: Optional[Mapping[str, str]] = None,
     expected_author: Optional[str] = None,
+    cwd: Optional[str] = None,
+    max_retries: int = MAX_RETRIES,
 ) -> Optional[str]:
     marker = marker_for(trace_id)
     res = _run_with_retry(
         gh_cmd + ["api", "--paginate", f"repos/{repo_slug}/issues/{pr_number}/comments"],
         runner=runner,
         sleep_fn=sleep_fn,
+        max_retries=max_retries,
         env=env,
+        cwd=cwd,
     )
     if res.returncode != 0:
         detail = sanitise_text((res.stderr or "").strip() or f"exit {res.returncode}", env=env)
@@ -344,9 +375,9 @@ def find_existing_comment_id(
                 continue
             if expected_author is not None:
                 user = item.get("user")
-                if isinstance(user, dict) and isinstance(user.get("login"), str):
-                    if user["login"] != expected_author:
-                        continue
+                login = user.get("login") if isinstance(user, dict) else None
+                if not isinstance(login, str) or login.lower() != expected_author.lower():
+                    continue
             cid = item.get("id")
             if cid is None:
                 raise RuntimeError("Matching review comment is missing an 'id' field.")
@@ -479,7 +510,7 @@ def append_log(
 
     if _is_gitignored(repo_dir, LOG_FILENAME, env=env):
         target = Path(repo_dir) / LOG_FILENAME
-        _write_append_regular_file(str(target), target, payload, enforce_private_mode=False)
+        _write_append_regular_file(str(target), target, payload, enforce_private_mode=True)
         return target
 
     target = _cache_log_path(env)
@@ -518,7 +549,6 @@ def _utc_timestamp() -> str:
 def _record_failure_log(
     repo_dir: str,
     trace_id: str,
-    lens: str,
     argv: list[str],
     target: str,
     error: str,
@@ -528,7 +558,7 @@ def _record_failure_log(
         repo_dir,
         {
             "trace_id": trace_id,
-            "lens": lens,
+            "lens": "4-lens",
             "argv": argv,
             "target": target,
             "exit_code": 1,
@@ -546,7 +576,6 @@ def post_review_comment(
     body: str,
     repo: Optional[str] = None,
     repo_dir: str = ".",
-    lens: str = "4-lens",
     allow_human_gh: bool = False,
     runner: Optional[Callable[..., subprocess.CompletedProcess]] = None,
     sleep_fn: Callable[[float], None] = time.sleep,
@@ -557,7 +586,7 @@ def post_review_comment(
     """Sanitise and idempotently create or update a PR review comment."""
     if not TRACE_ID_RE.fullmatch(trace_id):
         raise ValueError(f"Invalid --trace-id: {trace_id}")
-    if pr_number < 1:
+    if isinstance(pr_number, bool) or pr_number < 1:
         raise ValueError("--pr must be >= 1")
     if repo is not None:
         validate_repo_slug(repo)
@@ -566,49 +595,48 @@ def post_review_comment(
     gh_cmd = resolve_gh_cli(script_dir=script_dir, env=active_env, allow_human_gh=allow_human_gh)
     sanitised_body = ensure_marker(sanitise_text(body, env=active_env), trace_id)
     expected_author = _expected_bot_author(active_env)
+    retries = max(0, max_retries)
 
     try:
         repo_slug = resolve_repo_slug(
             gh_cmd, explicit_repo=repo, repo_dir=repo_dir,
-            runner=runner, sleep_fn=sleep_fn, env=active_env,
+            runner=runner, sleep_fn=sleep_fn, env=active_env, max_retries=retries,
         )
     except RuntimeError as exc:
         _record_failure_log(
-            repo_dir, trace_id, lens, gh_cmd + ["repo", "view"],
+            repo_dir, trace_id, _repo_view_argv(gh_cmd),
             f"pr:{pr_number}", str(exc), active_env,
         )
         raise
 
-    try:
-        existing_id = find_existing_comment_id(
-            gh_cmd, repo_slug, pr_number, trace_id,
-            runner=runner, sleep_fn=sleep_fn, env=active_env, expected_author=expected_author,
-        )
-    except RuntimeError as exc:
-        _record_failure_log(
-            repo_dir, trace_id, lens,
-            gh_cmd + ["api", "--paginate", f"repos/{repo_slug}/issues/{pr_number}/comments"],
-            f"https://github.com/{repo_slug}/pull/{pr_number}",
-            str(exc), active_env,
-        )
-        raise
+    gh_env = dict(active_env)
+    if gh_cmd != ["gh"]:
+        gh_env["ARTIFICE_GH_APP_OWNER"] = repo_slug.split("/", 1)[0]
 
+    lookup_argv = gh_cmd + ["api", "--paginate", f"repos/{repo_slug}/issues/{pr_number}/comments"]
+    pr_url = f"https://github.com/{repo_slug}/pull/{pr_number}"
+
+    def lookup_comment(lookup_retries: int) -> Optional[str]:
+        try:
+            return find_existing_comment_id(
+                gh_cmd, repo_slug, pr_number, trace_id,
+                runner=runner, sleep_fn=sleep_fn, env=gh_env,
+                expected_author=expected_author, cwd=repo_dir, max_retries=lookup_retries,
+            )
+        except RuntimeError as exc:
+            _record_failure_log(repo_dir, trace_id, lookup_argv, pr_url, str(exc), active_env)
+            raise
+
+    existing_id = lookup_comment(retries)
     exec_fn = _default_runner if runner is None else runner
     payload = json.dumps({"body": sanitised_body})
-    retries = max(0, max_retries)
-    res = None
     action = "created"
     argv: list[str] = []
 
     for attempt in range(retries + 1):
         if existing_id is None and attempt > 0:
-            existing_id = find_existing_comment_id(
-                gh_cmd, repo_slug, pr_number, trace_id,
-                runner=runner, sleep_fn=sleep_fn, env=active_env, expected_author=expected_author,
-            )
+            existing_id = lookup_comment(0)
         if existing_id is not None:
-            if not NUMERIC_ID_RE.fullmatch(existing_id):
-                raise RuntimeError(f"Invalid existing comment id: {existing_id!r}")
             argv = gh_cmd + [
                 "api", "-X", "PATCH", f"repos/{repo_slug}/issues/comments/{existing_id}", "--input", "-",
             ]
@@ -619,7 +647,7 @@ def post_review_comment(
             ]
             action = "created"
 
-        res = _invoke_runner(exec_fn, argv, input_text=payload, env=active_env)
+        res = exec_fn(argv, input_text=payload, env=gh_env, cwd=repo_dir)
         if res.returncode == 0:
             break
         if attempt < retries and _is_transient_failure(res):
@@ -629,7 +657,7 @@ def post_review_comment(
 
     returned_id = existing_id or ""
     url = ""
-    if res is not None and res.returncode == 0:
+    if res.returncode == 0:
         try:
             data = json.loads(res.stdout or "{}")
             if isinstance(data, dict):
@@ -639,16 +667,21 @@ def post_review_comment(
         except ValueError:
             pass
 
-    exit_code = 1 if res is None else res.returncode
+    exit_code = res.returncode
+    error_text = ""
+    if exit_code != 0:
+        error_text = sanitise_text((res.stderr or "").strip() or f"exit {exit_code}", env=active_env)
     record = {
         "trace_id": trace_id,
-        "lens": lens,
+        "lens": "4-lens",
         "argv": argv,
-        "target": url or f"https://github.com/{repo_slug}/pull/{pr_number}",
+        "target": url or pr_url,
         "exit_code": exit_code,
         "returned_id": returned_id,
         "ts": _utc_timestamp(),
     }
+    if error_text:
+        record["error"] = error_text
     log_path, log_warning = _safe_append_log(repo_dir, record, active_env)
     summary = {
         "action": action if exit_code == 0 else "failed",
@@ -660,9 +693,8 @@ def post_review_comment(
     }
     if log_warning:
         summary["log_warning"] = log_warning
-    if exit_code != 0:
-        detail = (res.stderr if res is not None else "") or ""
-        summary["error"] = sanitise_text(detail.strip() or f"exit {exit_code}", env=active_env)
+    if error_text:
+        summary["error"] = error_text
     return (0 if exit_code == 0 else 1), summary
 
 
@@ -677,14 +709,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Idempotency trace ID matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ (e.g. pr-94-43c3f453)",
     )
     parser.add_argument("--body-file", required=True, help="UTF-8 comment body file")
-    parser.add_argument("--repo", default=None, help="GitHub owner/repo (defaults to gh repo view in --repo-dir)")
+    parser.add_argument(
+        "--repo", default=None,
+        help="GitHub owner/repo (defaults to repo view via the resolved gh CLI in --repo-dir)",
+    )
     parser.add_argument(
         "--repo-dir", default=".",
-        help="Local repository working tree root for gh repo view and .gitignore log check (default: .)",
+        help="Local repository working tree root for repo view, gh-bot routing, and .gitignore log check (default: .)",
     )
     parser.add_argument(
         "--allow-human-gh", action="store_true",
-        help="Explicitly allow plain gh when no GitHub App bot profile is configured or visible",
+        help="Allow plain gh only when no GitHub App bot profile is configured or visible (verify outside a sandbox first)",
     )
     return parser
 

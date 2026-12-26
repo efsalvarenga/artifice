@@ -37,14 +37,14 @@ Guardrails: per-lens timeout budget 600 s (harness-enforced); a lens exceeding i
 
 ## 3. Coordinator-Owned GitHub Posting (comment-only)
 
-Only the stateful coordinator posts or updates its own PR comments; labels, closes, title/body edits, and merges require an explicit human gate. Use `scripts/review_comment.py` for path/link sanitisation (resolved `$HOME`, `/home/<user>`, `/Users/<user>`, `file://`, `conversation://`), `<!-- artifice-review:<trace_id> -->` create-or-`PATCH` idempotency (anchored, bot-author checked), fail-closed `scripts/gh-bot` routing (pass `--allow-human-gh` explicitly only when no bot profile is configured), bounded transient retries (`<= 2`), and `.gitignore`-checked `.artifice-review-log.jsonl` logging (XDG cache fallback):
+Only the stateful coordinator posts or updates its own PR comments; labels, closes, title/body edits, and merges require an explicit human gate. Post via `scripts/review_comment.py` (sanitisation, anchored idempotency with bot-author filtering when `app_slug` is configured, fail-closed `scripts/gh-bot` routing — verify outside a sandbox before passing `--allow-human-gh` — bounded retries, and `.gitignore`-checked logging; see `--help`):
 
 ```bash
 python3 "${ARTIFICE_ROOT:-$HOME/Repos/artifice}/scripts/review_comment.py" \
   --pr <N> --trace-id pr-<N>-<head-sha8> --body-file <file>
 ```
 
-Re-running with the same `pr-<N>-<head-sha8>` trace ID updates the existing comment in place. Exit codes: `0` success, `1` runtime/API/bot failure, `2` validation error. The comment carries counts and verdicts only.
+Re-runs with the same `pr-<N>-<head-sha8>` update in place. Exit codes: `0` success, `1` runtime/API/bot failure, `2` validation error. Comments carry counts and verdicts only.
 
 ## 4. Teardown & Actual Provenance
 
