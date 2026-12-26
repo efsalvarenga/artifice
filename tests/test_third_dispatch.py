@@ -117,6 +117,7 @@ class ThirdDispatchTestBase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._template = tempfile.mkdtemp(prefix="td-template-")
+        cls.addClassCleanup(shutil.rmtree, cls._template, ignore_errors=True)
         cls._template_repo = os.path.join(cls._template, "repo")
         cls._template_egm = os.path.join(cls._template, "egm")
         cls._template_vibe = os.path.join(cls._template, "vibe")
@@ -135,9 +136,13 @@ class ThirdDispatchTestBase(unittest.TestCase):
                 fh.write("standard %s\n" % name)
         with open(os.path.join(cls._template_egm, "plugin.json"), "w") as fh:
             json.dump({"name": "egm", "version": "0.1.1"}, fh)
-        env = dict(os.environ, HOME=template_home)
-        env.pop("GIT_DIR", None)
-        env.pop("GIT_WORK_TREE", None)
+        env = td.git_env()
+        env.update(
+            HOME=template_home,
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_CONFIG_GLOBAL=os.devnull,
+        )
+        env.pop("XDG_CONFIG_HOME", None)
         subprocess.run(["git", "init", "-q", cls._template_repo], check=True, env=env)
         subprocess.run(["git", "-C", cls._template_repo, "-c", "user.email=t@t", "-c", "user.name=t",
                         "commit", "-q", "--allow-empty", "-m", "init"], check=True, env=env)
@@ -155,10 +160,6 @@ class ThirdDispatchTestBase(unittest.TestCase):
         with open(cls._template_vibe, "w") as fh:
             fh.write(FAKE_VIBE)
         os.chmod(cls._template_vibe, 0o755)
-
-    @classmethod
-    def tearDownClass(cls):
-        shutil.rmtree(cls._template, ignore_errors=True)
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="td-test-")
@@ -192,6 +193,7 @@ class ThirdDispatchTestBase(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def validate_cli(self, *args):
+        """Parse CLI flags and run validate_args() only (not preflight/path checks)."""
         parsed = td.build_parser().parse_args(list(args))
         td.validate_args(parsed)
         return parsed
@@ -552,10 +554,13 @@ class ReadOnlyWorkloadTests(ThirdDispatchTestBase):
             )
 
     def test_egm_review_invalid_range_exits_2(self):
+        # CliError maps to exit code 2 at the CLI boundary in main().
+        line_count = len(Path(self.repo, "design.md").read_text(encoding="utf-8").splitlines())
         with self.assertRaises(td.CliError):
-            td.validate_range("9-99", 5, "--feature-range")
+            td.validate_range(f"1-{line_count + 1}", line_count, "--feature-range")
 
     def test_invalid_trace_id_exits_2(self):
+        # CliError maps to exit code 2 at the CLI boundary in main().
         with self.assertRaises(td.CliError):
             self.validate_cli(
                 "brainstorm", "--repo", self.repo, "--trace-id", "bad id!", "--concept-file",
