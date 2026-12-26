@@ -55,15 +55,15 @@ class PrChecklistTests(unittest.TestCase):
             pr.write_text("## Implementation Checklist\n\n- [ ] `a.py` — **[Modify]**\n- [ ] extra step\n- [ ] `b.py` — **[Delete]**\n", encoding="utf-8")
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(pr_checklist.main([str(design), "--check", str(pr)]), 1)
-            with redirect_stdout(io.StringIO()):
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                 self.assertEqual(pr_checklist.main([str(root / "missing.md")]), 2)
             empty = root / "empty.md"
             empty.write_text("# No plan here\n", encoding="utf-8")
-            with redirect_stdout(io.StringIO()):
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                 self.assertEqual(pr_checklist.main([str(empty)]), 2)
             bad = root / "bad.md"
             bad.write_bytes(b"# \xff\xfe not utf-8\n")
-            with redirect_stdout(io.StringIO()):
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                 self.assertEqual(pr_checklist.main([str(bad)]), 2)
             with redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(pr_checklist.main([str(design)]), 0)
@@ -415,6 +415,11 @@ class LintAndContractTests(unittest.TestCase):
             adapter = root / "integrations/copilot/agents/code-author.agent.md"
             adapter.parent.mkdir(parents=True)
             env = {"PATH": os.environ["PATH"], "HOME": tmp, "PYTHONDONTWRITEBYTECODE": "1"}
+            cli_smoke = {
+                ("name", "code-author"),
+                ("description", "Review: code"),
+                ("tools", "[read, search, edit, execute, web]"),
+            }
             for field, expected, values in cases:
                 for value in values:
                     fields = {
@@ -428,13 +433,15 @@ class LintAndContractTests(unittest.TestCase):
                     )
                     with redirect_stdout(io.StringIO()):
                         frontmatter = lint.check_yaml_frontmatter(tmp)
-                    cli = subprocess.run(
-                        [sys.executable, str(REPO_ROOT / "scripts/lint.py"), tmp],
-                        env=env, text=True, capture_output=True,
-                    )
-                    for interface, actual in (("frontmatter", frontmatter), ("cli", cli.returncode)):
-                        with self.subTest(field=field, value=value, interface=interface):
-                            self.assertEqual(actual, expected, cli.stderr)
+                    with self.subTest(field=field, value=value, interface="frontmatter"):
+                        self.assertEqual(frontmatter, expected)
+                    if (field, value) in cli_smoke:
+                        cli = subprocess.run(
+                            [sys.executable, str(REPO_ROOT / "scripts/lint.py"), tmp],
+                            env=env, text=True, capture_output=True,
+                        )
+                        with self.subTest(field=field, value=value, interface="cli"):
+                            self.assertEqual(cli.returncode, expected, cli.stderr)
 
     def test_wrapper_uses_effective_target_for_unit_suite(self):
         with tempfile.TemporaryDirectory() as tmp:

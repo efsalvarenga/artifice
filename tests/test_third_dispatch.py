@@ -114,20 +114,17 @@ REQUIRED_STANDARDS = [
 
 
 class ThirdDispatchTestBase(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="td-test-")
-        self.home = os.path.join(self.tmp, "home")
-        self.cache = os.path.join(self.tmp, "cache")
-        self.vibe_home = os.path.join(self.tmp, "vibehome")
-        self.repo = os.path.join(self.tmp, "repo")
-        self.out = os.path.join(self.tmp, "out")
-        self.egm = os.path.join(self.tmp, "egm")
-        for path in (self.home, self.cache, self.vibe_home, self.repo, self.out):
-            os.makedirs(path)
-        with open(os.path.join(self.vibe_home, "whoami_cache.json"), "w") as fh:
-            fh.write("{}")
-        agents = os.path.join(self.egm, "agents")
-        standards = os.path.join(self.egm, "resources", "document_standards")
+    @classmethod
+    def setUpClass(cls):
+        cls._template = tempfile.mkdtemp(prefix="td-template-")
+        cls._template_repo = os.path.join(cls._template, "repo")
+        cls._template_egm = os.path.join(cls._template, "egm")
+        cls._template_vibe = os.path.join(cls._template, "vibe")
+        template_home = os.path.join(cls._template, "home")
+        os.makedirs(cls._template_repo)
+        os.makedirs(template_home)
+        agents = os.path.join(cls._template_egm, "agents")
+        standards = os.path.join(cls._template_egm, "resources", "document_standards")
         os.makedirs(agents)
         os.makedirs(standards)
         for name in REQUIRED_PERSONAS:
@@ -136,27 +133,49 @@ class ThirdDispatchTestBase(unittest.TestCase):
         for name in REQUIRED_STANDARDS:
             with open(os.path.join(standards, name), "w") as fh:
                 fh.write("standard %s\n" % name)
-        with open(os.path.join(self.egm, "plugin.json"), "w") as fh:
+        with open(os.path.join(cls._template_egm, "plugin.json"), "w") as fh:
             json.dump({"name": "egm", "version": "0.1.1"}, fh)
-        subprocess.run(["git", "init", "-q", self.repo], check=True)
-        env = dict(os.environ, HOME=self.home)
-        subprocess.run(["git", "-C", self.repo, "-c", "user.email=t@t", "-c", "user.name=t",
+        env = dict(os.environ, HOME=template_home)
+        env.pop("GIT_DIR", None)
+        env.pop("GIT_WORK_TREE", None)
+        subprocess.run(["git", "init", "-q", cls._template_repo], check=True, env=env)
+        subprocess.run(["git", "-C", cls._template_repo, "-c", "user.email=t@t", "-c", "user.name=t",
                         "commit", "-q", "--allow-empty", "-m", "init"], check=True, env=env)
-        with open(os.path.join(self.repo, "design.md"), "w") as fh:
+        with open(os.path.join(cls._template_repo, "design.md"), "w") as fh:
             fh.write("# Design\n\nline one\nline two\nline three\n")
-        with open(os.path.join(self.repo, "concept.md"), "w") as fh:
+        with open(os.path.join(cls._template_repo, "concept.md"), "w") as fh:
             fh.write("a concept\n")
-        with open(os.path.join(self.repo, "artefact.md"), "w") as fh:
+        with open(os.path.join(cls._template_repo, "artefact.md"), "w") as fh:
             fh.write("artefact body\n")
-        with open(os.path.join(self.repo, "target.py"), "w") as fh:
+        with open(os.path.join(cls._template_repo, "target.py"), "w") as fh:
             fh.write("# target\n")
-        subprocess.run(["git", "-C", self.repo, "add", "-A"], check=True, env=env)
-        subprocess.run(["git", "-C", self.repo, "-c", "user.email=t@t", "-c", "user.name=t",
+        subprocess.run(["git", "-C", cls._template_repo, "add", "-A"], check=True, env=env)
+        subprocess.run(["git", "-C", cls._template_repo, "-c", "user.email=t@t", "-c", "user.name=t",
                         "commit", "-q", "-m", "files"], check=True, env=env)
-        self.vibe_bin = os.path.join(self.tmp, "vibe")
-        with open(self.vibe_bin, "w") as fh:
+        with open(cls._template_vibe, "w") as fh:
             fh.write(FAKE_VIBE)
-        os.chmod(self.vibe_bin, 0o755)
+        os.chmod(cls._template_vibe, 0o755)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls._template, ignore_errors=True)
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="td-test-")
+        self.home = os.path.join(self.tmp, "home")
+        self.cache = os.path.join(self.tmp, "cache")
+        self.vibe_home = os.path.join(self.tmp, "vibehome")
+        self.repo = os.path.join(self.tmp, "repo")
+        self.out = os.path.join(self.tmp, "out")
+        self.egm = os.path.join(self.tmp, "egm")
+        for path in (self.home, self.cache, self.vibe_home, self.out):
+            os.makedirs(path)
+        with open(os.path.join(self.vibe_home, "whoami_cache.json"), "w") as fh:
+            fh.write("{}")
+        shutil.copytree(self._template_egm, self.egm)
+        shutil.copytree(self._template_repo, self.repo)
+        self.vibe_bin = os.path.join(self.tmp, "vibe")
+        shutil.copy2(self._template_vibe, self.vibe_bin)
         self.env = dict(
             os.environ,
             HOME=self.home,
@@ -171,6 +190,11 @@ class ThirdDispatchTestBase(unittest.TestCase):
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def validate_cli(self, *args):
+        parsed = td.build_parser().parse_args(list(args))
+        td.validate_args(parsed)
+        return parsed
 
     def run_cli(self, *args, extra_env=None):
         env = dict(self.env)
@@ -404,11 +428,11 @@ class ReadOnlyWorkloadTests(ThirdDispatchTestBase):
         self.assertNotIn("zoom-out-standard.md", sys_prompt)
 
     def test_occam_requires_trace_id_and_producer_vibe_flag(self):
-        result = self.run_cli(
-            "occam-review", "--repo", self.repo, "--artefact", os.path.join(self.repo, "artefact.md"),
-            "--egm-dir", self.egm, "--vibe-bin", self.vibe_bin, "--out-dir", self.out,
-        )
-        self.assertEqual(result.returncode, 2)
+        with self.assertRaises(td.CliError):
+            self.validate_cli(
+                "occam-review", "--repo", self.repo, "--artefact", os.path.join(self.repo, "artefact.md"),
+                "--egm-dir", self.egm, "--vibe-bin", self.vibe_bin, "--out-dir", self.out,
+            )
         result, summary = self.run_json(
             "occam-review", "--repo", self.repo, "--trace-id", "pr-3-abc", "--artefact",
             os.path.join(self.repo, "artefact.md"), "--egm-dir", self.egm, "--vibe-bin", self.vibe_bin,
@@ -459,11 +483,11 @@ class ReadOnlyWorkloadTests(ThirdDispatchTestBase):
             ("--stage", "9", "--feature-range", "1-2"),
             ("--stage", "7", "--stage5-report", os.path.join(self.repo, "artefact.md")),
         ):
-            r = self.run_cli(
-                "egm-review", "--repo", self.repo, "--target", os.path.join(self.repo, "design.md"),
-                *bad_flags, "--egm-dir", self.egm, "--vibe-bin", self.vibe_bin, "--out-dir", self.out,
-            )
-            self.assertEqual(r.returncode, 2, bad_flags)
+            with self.subTest(bad_flags=bad_flags), self.assertRaises(td.CliError):
+                self.validate_cli(
+                    "egm-review", "--repo", self.repo, "--target", os.path.join(self.repo, "design.md"),
+                    *bad_flags, "--egm-dir", self.egm, "--vibe-bin", self.vibe_bin, "--out-dir", self.out,
+                )
 
     def test_egm_review_prior_run_stage5_report_and_batch_5_9_chaining(self):
         s5_res, s5_sum = self.run_json(
@@ -521,34 +545,31 @@ class ReadOnlyWorkloadTests(ThirdDispatchTestBase):
         self.assertEqual(set(os.listdir(self.out)), before)
 
     def test_egm_review_standalone_stage8_requires_stage5_report(self):
-        result = self.run_cli(
-            "egm-review", "--repo", self.repo, "--target", os.path.join(self.repo, "design.md"),
-            "--stage", "8", "--egm-dir", self.egm, "--vibe-bin", self.vibe_bin, "--out-dir", self.out,
-        )
-        self.assertEqual(result.returncode, 2)
+        with self.assertRaises(td.CliError):
+            self.validate_cli(
+                "egm-review", "--repo", self.repo, "--target", os.path.join(self.repo, "design.md"),
+                "--stage", "8", "--egm-dir", self.egm, "--vibe-bin", self.vibe_bin, "--out-dir", self.out,
+            )
 
     def test_egm_review_invalid_range_exits_2(self):
-        result = self.run_cli(
-            "egm-review", "--repo", self.repo, "--target", os.path.join(self.repo, "design.md"),
-            "--stage", "6", "--feature-range", "9-99", "--detailed-range", "1-2",
-            "--egm-dir", self.egm, "--vibe-bin", self.vibe_bin, "--out-dir", self.out,
-        )
-        self.assertEqual(result.returncode, 2)
+        with self.assertRaises(td.CliError):
+            td.validate_range("9-99", 5, "--feature-range")
 
     def test_invalid_trace_id_exits_2(self):
-        result = self.run_cli(
-            "brainstorm", "--repo", self.repo, "--trace-id", "bad id!", "--concept-file",
-            os.path.join(self.repo, "concept.md"), "--egm-dir", self.egm,
-            "--vibe-bin", self.vibe_bin, "--out-dir", self.out,
-        )
-        self.assertEqual(result.returncode, 2)
+        with self.assertRaises(td.CliError):
+            self.validate_cli(
+                "brainstorm", "--repo", self.repo, "--trace-id", "bad id!", "--concept-file",
+                os.path.join(self.repo, "concept.md"), "--egm-dir", self.egm,
+                "--vibe-bin", self.vibe_bin, "--out-dir", self.out,
+            )
 
     def test_out_dir_inside_repo_rejected(self):
-        result = self.run_cli(
+        parsed = self.validate_cli(
             "brainstorm", "--repo", self.repo, "--concept-file", os.path.join(self.repo, "concept.md"),
             "--egm-dir", self.egm, "--vibe-bin", self.vibe_bin, "--out-dir", os.path.join(self.repo, "out"),
         )
-        self.assertEqual(result.returncode, 2)
+        with patch.dict(os.environ, self.env, clear=True), self.assertRaises(td.CliError):
+            td.validate_out_dir_and_cache(parsed, os.path.realpath(self.repo))
 
     def test_unwritable_out_dir_exits_2_not_traceback(self):
         blocked = os.path.join(self.tmp, "blocked")
@@ -566,12 +587,8 @@ class ReadOnlyWorkloadTests(ThirdDispatchTestBase):
         self.assertNotIn("Traceback", result.stderr)
 
     def test_max_runs_env_validation(self):
-        result = self.run_cli(
-            "brainstorm", "--repo", self.repo, "--concept-file", os.path.join(self.repo, "concept.md"),
-            "--egm-dir", self.egm, "--vibe-bin", self.vibe_bin, "--out-dir", self.out,
-            extra_env={"THIRD_DISPATCH_MAX_RUNS": "abc"},
-        )
-        self.assertEqual(result.returncode, 2)
+        with patch.dict(os.environ, {"THIRD_DISPATCH_MAX_RUNS": "abc"}), self.assertRaises(td.CliError):
+            td.max_runs()
 
 class ImplementTests(ThirdDispatchTestBase):
     def implement_args(self):
@@ -658,14 +675,17 @@ class ImplementTests(ThirdDispatchTestBase):
     def test_implement_rejects_git_dir_spec_dir_and_symlink_parent(self):
         os.symlink(os.path.join(self.repo, ".git"), os.path.join(self.repo, "git_alias"))
         os.makedirs(os.path.join(self.repo, "subdir"))
+        repo_real = os.path.realpath(self.repo)
+        spec_real = os.path.realpath(os.path.join(self.repo, "design.md"))
         for bad in (".git/config", "../outside.txt", "design.md", "git_alias/config", ".", "subdir"):
-            result = self.run_cli(*(self.implement_args() + ["--target-file", bad]))
-            self.assertEqual(result.returncode, 2, bad)
-        args = ["implement", "--repo", self.repo, "--spec", os.path.join(self.repo, "design.md"),
+            with self.subTest(bad=bad), self.assertRaises(td.CliError):
+                td.normalise_target_files([bad], repo_real, spec_real)
+        with self.assertRaises(td.CliError):
+            self.validate_cli(
+                "implement", "--repo", self.repo, "--spec", os.path.join(self.repo, "design.md"),
                 "--target-file", "target.py", "--egm-dir", self.egm, "--vibe-bin", self.vibe_bin,
-                "--out-dir", self.out, "--resume", "sess-1", "--model", "m"]
-        result = self.run_cli(*args)
-        self.assertEqual(result.returncode, 2)
+                "--out-dir", self.out, "--resume", "sess-1", "--model", "m",
+            )
 
     def test_implement_scope_violation_on_unexpected_path(self):
         result, summary = self.run_json(
@@ -754,47 +774,59 @@ class PretoolHookTests(ThirdDispatchTestBase):
             input=stdin_text, capture_output=True, text=True, env=self.env,
         )
 
+    def hook_in_process(self, stdin_text):
+        out = io.StringIO()
+        with patch("sys.stdin", io.StringIO(stdin_text)), patch("sys.stdout", out):
+            rc = td.run_internal_pretool_hook(self.allowed)
+        return rc, json.loads(out.getvalue())
+
     def test_allow_allowed_target(self):
         result = self.hook(json.dumps({"tool_input": {"file_path": self.target}}))
         self.assertEqual(result.returncode, 0)
         self.assertEqual(json.loads(result.stdout)["decision"], "allow")
 
     def test_allow_relative_path(self):
-        result = self.hook(json.dumps({"tool_input": {"path": "design.md"}}))
-        self.assertEqual(json.loads(result.stdout)["decision"], "allow")
+        rc, payload = self.hook_in_process(json.dumps({"tool_input": {"path": "design.md"}}))
+        self.assertEqual(rc, 0)
+        self.assertEqual(payload["decision"], "allow")
 
     def test_deny_unlisted_target(self):
         result = self.hook(json.dumps({"tool_input": {"file_path": os.path.join(self.repo, "other.md")}}))
         self.assertEqual(json.loads(result.stdout)["decision"], "deny")
 
     def test_deny_missing_path(self):
-        result = self.hook(json.dumps({"tool_input": {}}))
-        self.assertEqual(json.loads(result.stdout)["decision"], "deny")
+        rc, payload = self.hook_in_process(json.dumps({"tool_input": {}}))
+        self.assertEqual(rc, 0)
+        self.assertEqual(payload["decision"], "deny")
 
     def test_deny_malformed_stdin(self):
-        result = self.hook("not json")
-        self.assertEqual(json.loads(result.stdout)["decision"], "deny")
+        rc, payload = self.hook_in_process("not json")
+        self.assertEqual(rc, 0)
+        self.assertEqual(payload["decision"], "deny")
 
     def test_deny_symlink_component(self):
         link = os.path.join(self.repo, "link.md")
         os.symlink(self.target, link)
-        result = self.hook(json.dumps({"tool_input": {"file_path": link}}))
-        self.assertEqual(json.loads(result.stdout)["decision"], "deny")
+        rc, payload = self.hook_in_process(json.dumps({"tool_input": {"file_path": link}}))
+        self.assertEqual(rc, 0)
+        self.assertEqual(payload["decision"], "deny")
 
     def test_deny_escape(self):
-        result = self.hook(json.dumps({"tool_input": {"file_path": os.path.join(self.repo, "..", "escape.md")}}))
-        self.assertEqual(json.loads(result.stdout)["decision"], "deny")
+        rc, payload = self.hook_in_process(json.dumps({"tool_input": {"file_path": os.path.join(self.repo, "..", "escape.md")}}))
+        self.assertEqual(rc, 0)
+        self.assertEqual(payload["decision"], "deny")
 
     def test_deny_non_dict_json_and_symlink_dotdot(self):
         for payload in ("[]", '"str"', json.dumps({"tool_input": "str"})):
-            result = self.hook(payload)
-            self.assertEqual(result.returncode, 0)
-            self.assertEqual(json.loads(result.stdout)["decision"], "deny")
+            rc, data = self.hook_in_process(payload)
+            self.assertEqual(rc, 0)
+            self.assertEqual(data["decision"], "deny")
         sym_dir = os.path.join(self.repo, "symdir")
         os.makedirs(os.path.join(self.repo, "realdir"))
         os.symlink(os.path.join(self.repo, "realdir"), sym_dir)
-        result = self.hook(json.dumps({"tool_input": {"file_path": "symdir/../design.md"}}))
-        self.assertEqual(json.loads(result.stdout)["decision"], "deny")
+        rc, data = self.hook_in_process(json.dumps({"tool_input": {"file_path": "symdir/../design.md"}}))
+        self.assertEqual(rc, 0)
+        self.assertEqual(data["decision"], "deny")
 
 
 class UnitTests(ThirdDispatchTestBase):
@@ -874,9 +906,9 @@ class UnitTests(ThirdDispatchTestBase):
     def test_run_vibe_timeout_expired_and_kill_group(self):
         out_dir = os.path.join(self.tmp, "timeout_out")
         partial_log = os.path.join(self.tmp, "timeout_partial.log")
-        env = dict(self.env, FAKE_VIBE_SLEEP="4")
+        env = dict(self.env, FAKE_VIBE_SLEEP="2")
         with patch.object(td.time, "sleep", lambda *_: None):
-            res = td.run_vibe([self.vibe_bin, "--output-dir", out_dir], env, out_dir, partial_log, hard_timeout=1)
+            res = td.run_vibe([self.vibe_bin, "--output-dir", out_dir], env, out_dir, partial_log, hard_timeout=0.3)
         self.assertTrue(res["timed_out"])
         self.assertIsNone(res["exit_code"])
         self.assertEqual(res["stderr_path"], "")

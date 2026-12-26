@@ -1,8 +1,11 @@
 """Black-box provenance contracts using native Git and disposable repositories."""
 
+from contextlib import redirect_stderr
 from hashlib import sha256
+import io
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -10,6 +13,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 VALIDATOR = ROOT / "scripts/validate_provenance.py"
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import validate_provenance  # noqa: E402
 TRAILERS = (
     "Model-Author: unavailable",
     "Agent-Role: orchestrator",
@@ -19,27 +25,50 @@ VALID = "Subject\n\n" + "\n".join(TRAILERS) + "\n"
 
 
 class ProvenanceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._template_tmp = tempfile.TemporaryDirectory()
+        cls._template_root = Path(cls._template_tmp.name).resolve()
+        cls._template_repo = cls._template_root / "project"
+        cls._template_repo.mkdir()
+        hooks = cls._template_root / "empty hooks"
+        hooks.mkdir()
+        home = cls._template_root / "home"
+        home.mkdir()
+        env = {
+            "PATH": os.environ["PATH"], "HOME": str(home),
+            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+        for args in (
+            ("init", "-q"),
+            ("config", "user.name", "Fixture"),
+            ("config", "user.email", "fixture@example.test"),
+            ("config", "commit.gpgsign", "false"),
+            ("config", "core.hooksPath", str(hooks)),
+        ):
+            subprocess.run(["git", "-C", str(cls._template_repo), *args], env=env, check=True, capture_output=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._template_tmp.cleanup()
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name).resolve()
         self.repo = self.root / "project"
-        self.repo.mkdir()
+        shutil.copytree(self._template_repo, self.repo)
         self.home = self.root / "home"
         self.home.mkdir()
+        hooks = self.root / "empty hooks"
+        hooks.mkdir()
         self.message = self.root / "message.txt"
         self.env = {
             "PATH": os.environ["PATH"], "HOME": str(self.home),
             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
             "PYTHONDONTWRITEBYTECODE": "1",
         }
-        self.git("init", "-q")
-        self.git("config", "user.name", "Fixture")
-        self.git("config", "user.email", "fixture@example.test")
-        self.git("config", "commit.gpgsign", "false")
-        hooks = self.root / "empty hooks"
-        hooks.mkdir()
-        self.git("config", "core.hooksPath", str(hooks))
 
     def git(self, *args, input_text=None):
         result = subprocess.run(
@@ -73,6 +102,13 @@ class ProvenanceTests(unittest.TestCase):
         self.git("commit", "--allow-empty", "--file", str(self.message))
         return self.git("rev-parse", "HEAD")
 
+    def check_message_in_process(self, message, expected=0):
+        errors = validate_provenance.validate_message(message)
+        if expected:
+            self.assertTrue(errors, f"Expected failure for: {message!r}")
+        else:
+            self.assertEqual(errors, [], f"Unexpected errors for {message!r}: {errors}")
+
     def test_valid_messages_roles_case_folding_and_coauthor_repetition(self):
         variants = (
             VALID,
@@ -89,7 +125,10 @@ class ProvenanceTests(unittest.TestCase):
         )
         for message in variants:
             with self.subTest(message=message):
-                self.check_message(message)
+                self.check_message_in_process(message)
+        # Black-box CLI smoke check for --message-file valid and invalid exit codes.
+        self.check_message(VALID, 0)
+        self.check_message("Subject\n", 1)
 
     def test_embedded_carriage_returns_are_not_converted_to_continuations(self):
         messages = (
@@ -126,20 +165,20 @@ class ProvenanceTests(unittest.TestCase):
             variants.extend((VALID + f"{key}: other\n", VALID + f"{key.lower()}: unavailable\n"))
         for message in variants:
             with self.subTest(message=message):
-                self.check_message(message, 1)
+                self.check_message_in_process(message, 1)
 
     def test_reserved_template_tokens_and_controls_fail_without_guessing_names(self):
         for value in ("<MODEL_NAME>", "${MODEL_NAME}", "{{MODEL_NAME}}", "Fixture\x01Model", "Fixture\tModel", "Fixture\u2028Model", "Fixture\x00Model"):
             with self.subTest(value=value):
-                self.check_message(VALID.replace("unavailable", value), 1)
-        self.check_message(VALID.replace("unavailable", "MODEL_NAME"))
-        self.check_message(VALID.replace("Fixture <", "${PERSON} <"), 1)
+                self.check_message_in_process(VALID.replace("unavailable", value), 1)
+        self.check_message_in_process(VALID.replace("unavailable", "MODEL_NAME"))
+        self.check_message_in_process(VALID.replace("Fixture <", "${PERSON} <"), 1)
 
     def test_coauthor_address_subset_is_explicit(self):
         for address in ("name", "<fixture@example.test>", "Fixture <no-at>", "Fixture <a@@example.test>", "Fixture <a..b@example.test>", "Fixture <a@-example.test>", "Fixture <a@example..test>", 'Fixture <"a b"@example.test>', "Fixture <a@[127.0.0.1]>", "Fixture <a@ex\u00e4mple.test>", "Fixture <a@example.test> trailing", "   <a@example.test>"):
             with self.subTest(address=address):
-                self.check_message(VALID.replace(TRAILERS[2], "Co-authored-by: " + address), 1)
-        self.check_message(VALID.replace(TRAILERS[2], "Co-authored-by: Fixture <a+b_c.d@example-domain.test>"))
+                self.check_message_in_process(VALID.replace(TRAILERS[2], "Co-authored-by: " + address), 1)
+        self.check_message_in_process(VALID.replace(TRAILERS[2], "Co-authored-by: Fixture <a+b_c.d@example-domain.test>"))
 
     def test_aliases_and_configured_separators_cannot_change_acceptance(self):
         # A single, non-cancelling alias: if repository config leaked, "ma:" would become Model-Author.
@@ -248,11 +287,19 @@ class ProvenanceTests(unittest.TestCase):
             ("--repo", str(self.repo), "--commit", ""),
             ("--message-file", ""),
         )
+        cli_smoke = {(), ("--commit", "HEAD")}
         for args in cases:
-            with self.subTest(args=args):
-                result = self.run_validator(*args)
-                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-                self.assertIn("usage:", result.stderr)
+            with self.subTest(args=args, interface="in_process"):
+                err = io.StringIO()
+                with redirect_stderr(err), self.assertRaises(SystemExit) as ctx:
+                    validate_provenance.main(list(args))
+                self.assertEqual(ctx.exception.code, 2, err.getvalue())
+                self.assertIn("usage:", err.getvalue())
+            if args in cli_smoke:
+                with self.subTest(args=args, interface="cli"):
+                    result = self.run_validator(*args)
+                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    self.assertIn("usage:", result.stderr)
 
     def test_missing_directory_and_invalid_utf8_message_inputs_fail(self):
         for path in (self.root / "missing.txt", self.repo):
