@@ -695,6 +695,7 @@ class LintAndContractTests(unittest.TestCase):
 
     def test_build_review_dossier_omits_spec_invariant_scraper(self):
         self.assertFalse(hasattr(build_review_dossier, "extract_spec_invariants"))
+        self.assertFalse(hasattr(build_review_dossier, "find_decisions_file"))
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "AGENTS.md").write_text(
@@ -714,10 +715,64 @@ class LintAndContractTests(unittest.TestCase):
                 "* legacy scraper bait invariant\n",
                 encoding="utf-8",
             )
-            dossier = build_review_dossier.build_dossier(str(root), [])
+            dossier = build_review_dossier.build_dossier(str(root))
             self.assertIn("Rule one", dossier)
             self.assertNotIn("legacy scraper bait invariant", dossier)
             self.assertNotIn("Spec (", dossier)
+            self.assertNotIn("Narrative Sovereignty", dossier)
+            self.assertNotIn("world lore", dossier)
+
+    def test_build_review_dossier_repo_agnostic_discovery_and_conditional_lore(self):
+        # Live artifice checkout: real invariants from rules/global-agents.md, <= 40 lines, zero RPG lore.
+        live = build_review_dossier.build_dossier(str(REPO_ROOT))
+        self.assertLessEqual(len(live.splitlines()), 40)
+        self.assertIn("rules/global-agents.md", live)
+        self.assertIn("Approval & Git", live)
+        self.assertIn("Commit Provenance", live)
+        self.assertNotIn("Narrative Sovereignty", live)
+        self.assertNotIn("world lore", live)
+
+        # CLI rejects retired --files flag cleanly.
+        cli = subprocess.run(
+            [sys.executable, str(REPO_ROOT / "scripts/build_review_dossier.py"), str(REPO_ROOT), "--files", "a.py"],
+            text=True, capture_output=True,
+        )
+        self.assertEqual(cli.returncode, 2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Hardcoded sibling repo names receive no special-case branches.
+            for name in ("arete-app", "emergent-sim"):
+                sibling = root / name
+                sibling.mkdir()
+                out = build_review_dossier.build_dossier(str(sibling))
+                self.assertNotIn("Data Integrity (arete)", out)
+                self.assertNotIn("Simulation Decoupling (emergent)", out)
+                self.assertNotIn("Narrative Sovereignty", out)
+
+            # Multi-rule discovery follows deterministic precedence and enables lore only when declared.
+            proj = root / "narrative-repo"
+            (proj / ".agents" / "rules").mkdir(parents=True)
+            (proj / ".github").mkdir(parents=True)
+            (proj / "rules").mkdir(parents=True)
+            (proj / "AGENTS.md").write_text("# Root\n\n* **Primary rule:** First.\n", encoding="utf-8")
+            (proj / ".agents" / "rules" / "02-second.md").write_text(
+                "# Lore\n\nRespect human worldbuilding constraints.\n\n* **Second rule:** B.\n",
+                encoding="utf-8",
+            )
+            (proj / ".agents" / "rules" / "01-first.md").write_text("# First\n\n* **Alpha rule:** A.\n", encoding="utf-8")
+            (proj / ".github" / "copilot-instructions.md").write_text("# Copilot\n\n* **Copilot rule:** C.\n", encoding="utf-8")
+            (proj / "GEMINI.md").write_text("# Gemini\n\n* **Gemini rule:** G.\n", encoding="utf-8")
+            (proj / "rules" / "global-agents.md").write_text("# Global\n\n* **Global rule:** Z.\n", encoding="utf-8")
+
+            dossier = build_review_dossier.build_dossier(str(proj))
+            self.assertLessEqual(len(dossier.splitlines()), 40)
+            self.assertIn("Narrative Sovereignty", dossier)
+            self.assertLess(dossier.index("Primary rule"), dossier.index("Alpha rule"))
+            self.assertLess(dossier.index("Alpha rule"), dossier.index("Second rule"))
+            self.assertLess(dossier.index("Second rule"), dossier.index("Copilot rule"))
+            self.assertLess(dossier.index("Copilot rule"), dossier.index("Gemini rule"))
+            self.assertLess(dossier.index("Gemini rule"), dossier.index("Global rule"))
 
     def test_find_markdown_files_includes_github_and_skips_forbidden_dirs(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -42,7 +42,7 @@ Evaluate every target diff across the eight pillars detailed in [`review-framewo
 5. **Naming & Domain Clarity (`NAMING`):** Ubiquitous domain language, clear boolean predicates, self-documenting identifiers.
 6. **Comments & Documentation (`COMMENTS_DOCS`):** Explaining *why* rather than *what*, up-to-date documentation, and Markdown heading cleanliness.
 7. **Style, Type Safety & Git Hygiene (`STYLE_TYPES`):** Strict types, zero unsafe casts, proper branch isolation, and conventional commits.
-8. **Localisation & Governance Compliance (`LORE_LOCALISATION`):** Strict British English spelling across code comments and documentation, and strict respect for human narrative sovereignty (no autonomous lore hallucination).
+8. **Localisation & Governance Compliance (`LORE_LOCALISATION`):** Strict British English spelling across code comments and documentation, and — where repository rules declare creative-lore or worldbuilding constraints — strict respect for human narrative sovereignty (no autonomous lore hallucination).
 
 ## 4. Orchestrator-Led Review & Delegation
 
