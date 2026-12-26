@@ -1,4 +1,4 @@
-"""Black-box provenance contracts using native Git and disposable repositories."""
+"""In-process provenance validation and black-box Git/CLI contract tests."""
 
 from contextlib import redirect_stderr
 from hashlib import sha256
@@ -16,6 +16,7 @@ VALIDATOR = ROOT / "scripts/validate_provenance.py"
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import validate_provenance  # noqa: E402
+
 TRAILERS = (
     "Model-Author: unavailable",
     "Agent-Role: orchestrator",
@@ -28,9 +29,11 @@ class ProvenanceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._template_tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._template_tmp.cleanup)
         cls._template_root = Path(cls._template_tmp.name).resolve()
         cls._template_repo = cls._template_root / "project"
         cls._template_repo.mkdir()
+        # Shared immutable empty hooks directory inherited by copied test repos.
         hooks = cls._template_root / "empty hooks"
         hooks.mkdir()
         home = cls._template_root / "home"
@@ -49,10 +52,6 @@ class ProvenanceTests(unittest.TestCase):
         ):
             subprocess.run(["git", "-C", str(cls._template_repo), *args], env=env, check=True, capture_output=True)
 
-    @classmethod
-    def tearDownClass(cls):
-        cls._template_tmp.cleanup()
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -61,8 +60,6 @@ class ProvenanceTests(unittest.TestCase):
         shutil.copytree(self._template_repo, self.repo)
         self.home = self.root / "home"
         self.home.mkdir()
-        hooks = self.root / "empty hooks"
-        hooks.mkdir()
         self.message = self.root / "message.txt"
         self.env = {
             "PATH": os.environ["PATH"], "HOME": str(self.home),

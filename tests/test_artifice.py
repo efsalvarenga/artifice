@@ -415,6 +415,7 @@ class LintAndContractTests(unittest.TestCase):
             adapter = root / "integrations/copilot/agents/code-author.agent.md"
             adapter.parent.mkdir(parents=True)
             env = {"PATH": os.environ["PATH"], "HOME": tmp, "PYTHONDONTWRITEBYTECODE": "1"}
+            # Black-box CLI smoke subset covering exit 0 (name) and exit 1 (description, tools).
             cli_smoke = {
                 ("name", "code-author"),
                 ("description", "Review: code"),
