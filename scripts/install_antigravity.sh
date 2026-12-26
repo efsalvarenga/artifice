@@ -56,8 +56,9 @@ errors=0
 
 for src in agents/{code-author,code-reviewer,developer-coach}/agent.md \
     rules/global-agents.md \
-    skills/{review,coach-frameworks}/SKILL.md \
-    scripts/{validate_provenance,build_review_dossier}.py; do
+    skills/{review,coach-frameworks,ship-it,third-dispatch}/SKILL.md \
+    scripts/{validate_provenance,build_review_dossier,lint,pr_checklist,github_app_auth,third_dispatch,mistral_ocr}.py \
+    scripts/{lint.sh,gh-bot,third-dispatch}; do
     [[ -f "$repo_root/$src" && -r "$repo_root/$src" ]] || {
         printf 'Missing source: %s\n' "$repo_root/$src" >&2
         errors=1
@@ -87,15 +88,56 @@ for ((i=0; i<${#destinations[@]}; i++)); do
 done
 
 skills_json="$gemini_config/skills.json"
-if [[ -f "$skills_json" ]]; then
-    if grep -q '~' "$skills_json"; then
-        printf 'conflict: %s contains unresolved tilde (~); Antigravity requires absolute paths.\n' "$skills_json"
-        errors=1
-    elif grep -q "$anchor/skills" "$skills_json" || grep -q "$repo_root/skills" "$skills_json"; then
-        printf 'correct-config: %s configured with absolute skills path\n' "$skills_json"
-    else
-        printf 'warning: %s exists but does not reference Artifice skills\n' "$skills_json"
-    fi
+if [[ -L "$skills_json" ]]; then
+    printf 'conflict: %s is a symlink; Antigravity config must be a regular file.\n' "$skills_json"
+    errors=1
+elif [[ -f "$skills_json" ]]; then
+    python3 - "$skills_json" "$anchor/skills" "$repo_root/skills" <<'PY' || errors=1
+import json, os, sys
+
+path, anchor_skills, repo_skills = sys.argv[1:4]
+try:
+    with open(path, "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+except (OSError, UnicodeError) as exc:
+    print(f"conflict: {path} could not be read as UTF-8 ({exc}).")
+    sys.exit(1)
+except ValueError as exc:
+    print(f"conflict: {path} is not valid JSON ({exc}).")
+    sys.exit(1)
+
+if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
+    print(f"conflict: {path} must be a JSON object with an 'entries' list.")
+    sys.exit(1)
+
+norm_anchor = os.path.normpath(anchor_skills)
+norm_repo = os.path.normpath(repo_skills)
+expected = {norm_anchor, norm_repo}
+matched = False
+for idx, entry in enumerate(data["entries"]):
+    if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) or not entry["path"].strip():
+        print(f"conflict: {path} entry {idx} must be an object with a non-empty string 'path'.")
+        sys.exit(1)
+    entry_path = entry["path"]
+    if entry_path.startswith("~"):
+        print(f"conflict: {path} entry {idx} contains unresolved tilde (~); Antigravity requires absolute paths.")
+        sys.exit(1)
+    if not os.path.isabs(entry_path):
+        print(f"conflict: {path} entry {idx} must use an absolute path.")
+        sys.exit(1)
+    if os.path.normpath(entry_path) in expected:
+        matched = True
+
+if not matched:
+    targets = anchor_skills if norm_anchor == norm_repo else f"{anchor_skills} or {repo_skills}"
+    print(f"conflict: {path} does not contain an entry path matching {targets}.")
+    sys.exit(1)
+
+print(f"correct-config: {path} configured with absolute skills path")
+PY
+elif [[ -e "$skills_json" ]]; then
+    printf 'conflict: %s exists and is not a regular file.\n' "$skills_json"
+    errors=1
 else
     printf 'missing: %s\n' "$skills_json"
     [[ "$mode" == check ]] && errors=1 || true
