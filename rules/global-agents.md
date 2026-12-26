@@ -15,7 +15,7 @@ When EGM is active, distinguish workshop alignment, technical specification appr
 
 Follow active permissions for commits, pushes and PR creation. Merging remains human-only. Do not install hooks or change Git configuration automatically.
 
-When a GitHub App bot profile is configured (e.g. `~/.config/artifice/github-apps/default.json`, `ARTIFICE_GH_APP_CONFIG`, or `ARTIFICE_GH_APP_PROFILE`), always run agent `git commit` and `git push` commands via `python3 "$ARTIFICE_ROOT/scripts/github_app_auth.py" exec -- git ...` (unless a dedicated agent worktree already has worktree-scoped bot Git config) and always run agent `gh` commands via `"$ARTIFICE_ROOT/scripts/gh-bot" ...` so human accounts remain isolated.
+When a GitHub App bot profile is configured (e.g. `~/.config/artifice/github-apps/default.json`, `ARTIFICE_GH_APP_CONFIG`, or `ARTIFICE_GH_APP_PROFILE`), always run agent `git commit` and `git push` commands via `python3 "$ARTIFICE_ROOT/scripts/github_app_auth.py" exec -- git ...` (unless a dedicated agent worktree already has worktree-scoped bot Git config) and always run agent `gh` commands via `"$ARTIFICE_ROOT/scripts/gh-bot" ...` so human accounts remain isolated. Sandboxed shells may hide `~/.config/artifice/` and `ARTIFICE_ROOT` without emitting an error; never treat a sandboxed absence check as proof they are unconfigured, and never fall back silently to plain `git commit`, `git push` or `gh` under the human account — verify outside the sandbox or stop and ask the user.
 
 ## Verification
 
@@ -41,7 +41,7 @@ Audit history only through an explicitly chosen commit or range. Do not scan all
 
 ## Canonical Resources
 
-Resolve `ARTIFICE_ROOT` from its explicit value, otherwise `$HOME/.local/share/artifice` when present, otherwise `$HOME/Repos/artifice`. Verify readable `agents`, `skills` and `scripts` directories before invoking shared tooling. Resolve this policy's links from the physical `ARTIFICE_ROOT/rules/` directory, not the client's symlink address; report missing resources rather than using a generic fallback.
+Resolve `ARTIFICE_ROOT` from its explicit value, otherwise `$HOME/.local/share/artifice` when present, otherwise `$HOME/Repos/artifice`. Verify readable `agents`, `skills` and `scripts` directories (outside any restricted sandbox that hides `$HOME`) before invoking shared tooling. Resolve this policy's links from the physical `ARTIFICE_ROOT/rules/` directory, not the client's symlink address; report missing resources rather than using a generic fallback.
 
 ## Behaviour
 
