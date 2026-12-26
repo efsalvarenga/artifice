@@ -37,7 +37,14 @@ Guardrails: per-lens timeout budget 600 s (harness-enforced); a lens exceeding i
 
 ## 3. Coordinator-Owned GitHub Posting (comment-only)
 
-Only the stateful coordinator runs `gh pr comment` / `gh issue comment`; editing its own `<!-- artifice-review:<trace_id> -->` comment is within the allowance; any label/close/edit/merge needs an explicit human gate. Inline commands: `gh pr diff <N>`, `gh pr view <N> --json body`, find the marker with `gh api repos/{owner}/{repo}/issues/<N>/comments --jq '.[] | select(.body | contains("artifice-review:<trace_id>"))'`, post with `gh pr comment <N> --body-file <file>`, update in place with `gh api -X PATCH repos/{owner}/{repo}/issues/comments/<id> -f body=<file>`. Per post: strip `/home/...` and `/Users/...` paths and `file://` and `conversation://` links from the comment and the run log; idempotency marker `<!-- artifice-review:<trace_id> -->` (update instead of re-post); one JSONL run-log entry per call `{trace_id, lens, argv, target, exit_code, returned_id, ts}` at the gitignored `.artifice-review-log.jsonl`; gh rate limiting as one bounded rule (retry ≤2 after backoff, then report and stop) with classified exit codes; the comment carries counts and verdicts only.
+Only the stateful coordinator posts or updates PR/issue comments; labels, closes, edits, and merges require an explicit human gate. Use `scripts/review_comment.py` for deterministic path sanitisation (`/home/<user>`, `/Users/<user>`, `$HOME`, `file://`, `conversation://`), `<!-- artifice-review:<trace_id> -->` create-or-`PATCH` idempotency, automatic `scripts/gh-bot` routing, bounded retries (`<= 2`), and `.gitignore`-checked `.artifice-review-log.jsonl` logging (XDG cache fallback):
+
+```bash
+python3 "${ARTIFICE_ROOT:-$HOME/Repos/artifice}/scripts/review_comment.py" \
+  --pr <N> --trace-id pr-<N>-<head-sha8> --body-file <file> --git-dir .
+```
+
+The comment carries counts and verdicts only.
 
 ## 4. Teardown & Actual Provenance
 

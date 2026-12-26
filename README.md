@@ -32,6 +32,7 @@ artifice/
 │   ├── lint.sh                   # Execution wrapper for lint.py
 │   ├── mistral_ocr.py            # Mistral OCR document extraction utility
 │   ├── pr_checklist.py           # Design-plan to PR checklist generator and drift checker
+│   ├── review_comment.py         # Deterministic PR review comment sanitiser and idempotent poster
 │   ├── third-dispatch            # Thin Bash wrapper for the third-dispatch offload runner (design 013)
 │   ├── third_dispatch.py         # Headless `vibe -p` offload dispatcher (design 013)
 │   ├── validate_provenance.py    # Explicit, read-only message and commit audit
@@ -101,6 +102,7 @@ Delivery workflow: pick up an issue (`gh issue view <N>`) → implement against 
 * `python3 scripts/validate_provenance.py`: Validates prepared messages or explicitly selected commit history without writing messages, hooks, Git configuration, history, the index or the worktree.
 * `./scripts/build_review_dossier.py`: Compiles intentional repository invariants for review streams.
 * `python3 scripts/pr_checklist.py <design.md> [--check <pr-body.md>]`: Prints the `## Implementation Checklist` for a PR from the design doc's implementation plan, or verifies a PR body's checklist against it (drift check for reviewers).
+* `python3 scripts/review_comment.py --pr <N> --trace-id <id> --body-file <file>`: Sanitises paths/links, routes through `scripts/gh-bot` when configured, idempotently creates or updates `<!-- artifice-review:<trace_id> -->` PR comments with bounded retries (`<= 2`), and logs to `.artifice-review-log.jsonl` when gitignored (else XDG cache).
 * `scripts/third-dispatch` (`scripts/third_dispatch.py`): Vendor-neutral headless `vibe -p` offload dispatcher for `brainstorm`, `egm-review`, `occam-review`, `implement`, and `health` workloads, with isolated `VIBE_HOME`, pre-execution write gating on `implement`, and classified exit codes (design 013).
 * `python3 scripts/github_app_auth.py` & `scripts/gh-bot`: Zero-dependency GitHub App bot identity helper (JWT/installation token minting, safe `0600` cache, `git-credential` protocol, offline-safe `exec`, and `check --live`). See [docs/github_app_bot_setup.md](docs/github_app_bot_setup.md).
 
