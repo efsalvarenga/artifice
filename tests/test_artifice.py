@@ -530,6 +530,17 @@ class LintAndContractTests(unittest.TestCase):
             if "/scripts/" in text:
                 self.assertIn("${ARTIFICE_ROOT:-$HOME/Repos/artifice}", text)
 
+    def test_prompt_deduplication_acceptance_budgets(self):
+        canonical = [
+            *(REPO_ROOT / "agents" / role / "agent.md" for role in ("code-author", "code-reviewer", "developer-coach")),
+            *(REPO_ROOT / "skills" / skill / "SKILL.md" for skill in ("review", "coach-frameworks", "ship-it", "third-dispatch")),
+        ]
+        total_words = sum(len(path.read_text(encoding="utf-8").split()) for path in canonical)
+        code_author_words = len(canonical[0].read_text(encoding="utf-8").split())
+
+        self.assertLess(total_words, 3200)
+        self.assertLess(code_author_words, 700)
+
     def test_adapter_diet_and_bash_validation(self):
         with redirect_stdout(io.StringIO()):
             self.assertEqual(lint.check_copilot_adapter(
