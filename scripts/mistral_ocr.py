@@ -34,9 +34,13 @@ class MissingApiKeyError(RuntimeError):
 
 def timeout_seconds(value: str) -> int:
     """Parse a whole-second HTTP timeout of at least one second."""
-    seconds = int(value)
+    message = "must be a whole number of seconds >= 1"
+    try:
+        seconds = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(message) from None
     if seconds < 1:
-        raise argparse.ArgumentTypeError("must be a whole number of seconds >= 1")
+        raise argparse.ArgumentTypeError(message)
     return seconds
 
 
@@ -120,11 +124,20 @@ def process_document(
     req.add_header("Accept", "application/json")
     req.data = json.dumps(req_body).encode("utf-8")
 
+    timeout_message = (
+        f"OCR API request timed out (no response within {timeout} s; "
+        "raise --timeout for large or slow requests)"
+    )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as err:
-        err_body = err.read().decode("utf-8")
+        try:
+            err_body = err.read().decode("utf-8")
+        except (TimeoutError, socket.timeout) as read_err:
+            raise RuntimeError(timeout_message) from read_err
+        except OSError:
+            err_body = ""
         try:
             err_json = json.loads(err_body)
             msg = err_json.get("message", err_body)
@@ -134,7 +147,7 @@ def process_document(
     except (TimeoutError, socket.timeout, urllib.error.URLError) as err:
         reason = getattr(err, "reason", err)
         if isinstance(reason, (TimeoutError, socket.timeout)):
-            raise RuntimeError(f"OCR API request timed out after {timeout} s") from err
+            raise RuntimeError(timeout_message) from err
         raise RuntimeError(f"OCR API request failed: {reason}") from err
 
 
@@ -154,7 +167,10 @@ def main():
         "--timeout",
         type=timeout_seconds,
         default=HTTP_TIMEOUT_SECONDS,
-        help=f"HTTP request timeout in whole seconds (default: {HTTP_TIMEOUT_SECONDS}).",
+        help=(
+            "Timeout in whole seconds for each blocking network operation "
+            f"(default: {HTTP_TIMEOUT_SECONDS})."
+        ),
     )
 
     args = parser.parse_args()
