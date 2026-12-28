@@ -93,7 +93,9 @@ class MistralOCRTests(unittest.TestCase):
                     with self.assertRaises(SystemExit) as ctx:
                         mistral_ocr.main()
                 self.assertEqual(ctx.exception.code, 2)
-                self.assertIn("argument --timeout:", stderr.getvalue())
+                self.assertIn(
+                    "argument --timeout: must be a whole number of seconds >= 1", stderr.getvalue()
+                )
                 mock_urlopen.assert_not_called()
 
     def test_process_document_wraps_timeout_and_url_errors(self):
@@ -109,7 +111,11 @@ class MistralOCRTests(unittest.TestCase):
                     with patch("urllib.request.urlopen", side_effect=err):
                         with self.assertRaises(RuntimeError) as ctx:
                             mistral_ocr.process_document("https://example.com/doc.pdf", api_key="k", **kwargs)
-                    self.assertEqual(str(ctx.exception), f"OCR API request timed out after {label}")
+                    self.assertEqual(
+                        str(ctx.exception),
+                        f"OCR API request timed out (no response within {label}; "
+                        "raise --timeout for large or slow requests)",
+                    )
                     self.assertIs(ctx.exception.__cause__, err)
 
         url_err = urllib.error.URLError(ConnectionRefusedError(61, "Connection refused"))
@@ -127,6 +133,35 @@ class MistralOCRTests(unittest.TestCase):
             with self.assertRaises(RuntimeError) as ctx:
                 mistral_ocr.process_document("https://example.com/doc.pdf", api_key="k")
         self.assertEqual(str(ctx.exception), "OCR API request failed (HTTP 503): busy")
+
+    def http_error_with_failing_body(self, body_err):
+        http_err = urllib.error.HTTPError(
+            "https://api.mistral.ai/v1/ocr", 500, "Internal Server Error", {}, io.BytesIO(b"")
+        )
+        http_err.read = MagicMock(side_effect=body_err)
+        return http_err
+
+    def test_process_document_wraps_timeout_while_reading_http_error_body(self):
+        for body_err in (socket.timeout("timed out"), TimeoutError("timed out")):
+            with self.subTest(err=repr(body_err)):
+                http_err = self.http_error_with_failing_body(body_err)
+                with patch("urllib.request.urlopen", side_effect=http_err):
+                    with self.assertRaises(RuntimeError) as ctx:
+                        mistral_ocr.process_document("https://example.com/doc.pdf", api_key="k", timeout=1)
+                self.assertEqual(
+                    str(ctx.exception),
+                    "OCR API request timed out (no response within 1 s; "
+                    "raise --timeout for large or slow requests)",
+                )
+                self.assertIs(ctx.exception.__cause__, body_err)
+
+    def test_process_document_reports_http_code_when_error_body_unreadable(self):
+        http_err = self.http_error_with_failing_body(ConnectionResetError(54, "Connection reset by peer"))
+        with patch("urllib.request.urlopen", side_effect=http_err):
+            with self.assertRaises(RuntimeError) as ctx:
+                mistral_ocr.process_document("https://example.com/doc.pdf", api_key="k")
+        self.assertTrue(str(ctx.exception).startswith("OCR API request failed (HTTP 500):"), str(ctx.exception))
+        self.assertIs(ctx.exception.__cause__, http_err)
 
     def test_ocr_process_document_url(self):
         mock_response = MagicMock()
