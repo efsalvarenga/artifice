@@ -5,9 +5,11 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -302,6 +304,39 @@ class HealthTests(ThirdDispatchTestBase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(summary["auth_mode"], "api_key")
         self.assertFalse(any("ambient MISTRAL_API_KEY" in w for w in summary["warnings"]))
+
+    def test_health_drift_checks_and_warning_use_egm_baseline_constants(self):
+        env = td.git_env()
+        env.update(HOME=self.home, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        env.pop("XDG_CONFIG_HOME", None)
+        subprocess.run(["git", "init", "-q", self.egm], check=True, env=env, capture_output=True)
+        subprocess.run(["git", "-C", self.egm, "-c", "user.email=t@t", "-c", "user.name=t",
+                        "commit", "-q", "--allow-empty", "-m", "egm"], check=True, env=env, capture_output=True)
+        head = subprocess.run(["git", "-C", self.egm, "rev-parse", "HEAD"], check=True, env=env,
+                              capture_output=True, text=True).stdout.strip()
+        args = self.validate_cli("health", "--vibe-bin", self.vibe_bin, "--egm-dir", self.egm)
+
+        def health(version, commit):
+            with patch.object(td, "EGM_BASELINE_VERSION", version), \
+                 patch.object(td, "EGM_BASELINE_COMMIT", commit), \
+                 patch.dict(os.environ, self.env, clear=True):
+                summary, err = td.run_health(args, self.vibe_bin)
+            self.assertIsNone(err)
+            return summary
+
+        matched = health("0.1.1", head[:7])
+        self.assertFalse(matched["egm"]["drift"])
+        self.assertFalse(any("egm drift" in w for w in matched["warnings"]))
+
+        for version, commit in (("9.9.9", head[:7]), ("0.1.1", "0000000")):
+            with self.subTest(version=version, commit=commit):
+                drifted = health(version, commit)
+                self.assertTrue(drifted["egm"]["drift"])
+                self.assertIn("egm drift from v%s @ %s" % (version, commit), drifted["warnings"])
+
+        with patch.dict(os.environ, self.env, clear=True):
+            summary, _ = td.run_health(args, self.vibe_bin)
+        self.assertIn("egm drift from v0.1.1 @ 270b103", summary["warnings"])
 
 
 class ReadOnlyWorkloadTests(ThirdDispatchTestBase):
@@ -832,6 +867,81 @@ class PretoolHookTests(ThirdDispatchTestBase):
         rc, data = self.hook_in_process(json.dumps({"tool_input": {"file_path": "symdir/../design.md"}}))
         self.assertEqual(rc, 0)
         self.assertEqual(data["decision"], "deny")
+
+
+class SignalHandlerTests(ThirdDispatchTestBase):
+    SIGNALS = (signal.SIGINT, signal.SIGTERM)
+
+    def install_sentinels(self):
+        originals = {sig: signal.getsignal(sig) for sig in self.SIGNALS}
+
+        def restore():
+            for sig, handler in originals.items():
+                signal.signal(sig, signal.SIG_DFL if handler is None else handler)
+
+        self.addCleanup(restore)
+        sentinels = {}
+        for sig in self.SIGNALS:
+            def sentinel(signum, frame):
+                pass
+            signal.signal(sig, sentinel)
+            sentinels[sig] = sentinel
+        return sentinels
+
+    def current_handlers(self):
+        return {sig: signal.getsignal(sig) for sig in self.SIGNALS}
+
+    def test_main_restores_prior_handlers_on_return_paths(self):
+        sentinels = self.install_sentinels()
+        for argv in ([], ["--bogus"]):
+            with self.subTest(argv=argv):
+                with patch("sys.stdout", io.StringIO()), patch("sys.stderr", io.StringIO()):
+                    self.assertEqual(td.main(argv), 2)
+                self.assertEqual(self.current_handlers(), sentinels)
+        rc, _ = self.run_in_process("health", "--vibe-bin", self.vibe_bin, "--egm-dir", self.egm)
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.current_handlers(), sentinels)
+
+    def test_main_restores_prior_handlers_when_exceptions_propagate(self):
+        sentinels = self.install_sentinels()
+        for exc in (RuntimeError("boom"), SystemExit(130)):
+            with self.subTest(exc=repr(exc)):
+                active = {}
+
+                def fake_resolve(_explicit, exc=exc):
+                    active.update(self.current_handlers())
+                    raise exc
+
+                with patch.object(td, "resolve_vibe_bin", side_effect=fake_resolve):
+                    with self.assertRaises(type(exc)):
+                        td.main(["health"])
+                for sig in self.SIGNALS:
+                    self.assertIsNot(active[sig], sentinels[sig])
+                self.assertEqual(self.current_handlers(), sentinels)
+
+    def test_main_restores_default_when_prior_handler_unknown(self):
+        self.install_sentinels()
+        with patch.object(td.signal, "getsignal", return_value=None), patch("sys.stdout", io.StringIO()):
+            self.assertEqual(td.main([]), 2)
+        self.assertEqual(self.current_handlers(), {sig: signal.SIG_DFL for sig in self.SIGNALS})
+
+    def test_main_off_main_thread_skips_handler_install(self):
+        sentinels = self.install_sentinels()
+        outcome = {}
+
+        def target():
+            try:
+                outcome["rc"] = td.main([])
+            except BaseException as exc:  # noqa: BLE001 - surface any failure to the main thread
+                outcome["exc"] = exc
+
+        with patch("sys.stdout", io.StringIO()):
+            worker = threading.Thread(target=target)
+            worker.start()
+            worker.join(10)
+        self.assertNotIn("exc", outcome, outcome.get("exc"))
+        self.assertEqual(outcome.get("rc"), 2)
+        self.assertEqual(self.current_handlers(), sentinels)
 
 
 class UnitTests(ThirdDispatchTestBase):

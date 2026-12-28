@@ -27,6 +27,8 @@ TRACE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 RANGE_RE = re.compile(r"^([1-9]\d*)-([1-9]\d*)$")
 SEMVER_RE = re.compile(r"(\d+\.\d+\.\d+)")
 MIN_VIBE_VERSION = (3, 1, 2)
+EGM_BASELINE_VERSION = "0.1.1"
+EGM_BASELINE_COMMIT = "270b103"
 DEFAULT_TIMEOUT = 600
 IMPLEMENT_TIMEOUT = 900
 DEFAULT_MAX_TURNS = 20
@@ -528,7 +530,8 @@ def _kill_group(pgid: int, proc=None) -> None:
         pass
 
 
-def install_signal_cleanup() -> None:
+def install_signal_cleanup() -> dict:
+    """Install the process-group cleanup handler and return the prior handlers."""
     def handler(signum, frame):
         with _ACTIVE_LOCK:
             pgids = list(_ACTIVE_PGIDS)
@@ -539,8 +542,17 @@ def install_signal_cleanup() -> None:
                 pass
         sys.exit(128 + signum)
 
+    previous = {}
     for sig in (signal.SIGINT, signal.SIGTERM):
+        prior = signal.getsignal(sig)
+        previous[sig] = signal.SIG_DFL if prior is None else prior
         signal.signal(sig, handler)
+    return previous
+
+
+def restore_signal_handlers(previous: dict) -> None:
+    for sig, prior in previous.items():
+        signal.signal(sig, prior)
 
 
 def parse_export(out_dir: str) -> dict:
@@ -1256,7 +1268,7 @@ def run_health(args, vibe_bin: str) -> tuple:
             with open(plugin, "r", encoding="utf-8") as handle:
                 data = json.load(handle)
             summary["egm"]["version"] = data.get("version")
-            if summary["egm"]["version"] != "0.1.1":
+            if summary["egm"]["version"] != EGM_BASELINE_VERSION:
                 summary["egm"]["drift"] = True
         except (OSError, ValueError):
             summary["warnings"].append("unreadable plugin.json")
@@ -1264,10 +1276,10 @@ def run_health(args, vibe_bin: str) -> tuple:
         if head.returncode == 0:
             commit = head.stdout.strip()
             summary["egm"]["commit"] = commit
-            if not commit.startswith("270b103"):
+            if not commit.startswith(EGM_BASELINE_COMMIT):
                 summary["egm"]["drift"] = True
         if summary["egm"]["drift"]:
-            summary["warnings"].append("egm drift from v0.1.1 @ 270b103")
+            summary["warnings"].append("egm drift from v%s @ %s" % (EGM_BASELINE_VERSION, EGM_BASELINE_COMMIT))
     else:
         summary["personas_missing"].append("plugin.json")
     summary["personas_missing"].extend(required_egm_files(args.egm_dir))
@@ -1389,7 +1401,15 @@ def main(argv=None) -> int:
         if len(argv) != 2:
             return 2
         return run_internal_pretool_hook(argv[1])
-    install_signal_cleanup()
+    on_main_thread = threading.current_thread() is threading.main_thread()
+    previous = install_signal_cleanup() if on_main_thread else {}
+    try:
+        return run_cli(argv)
+    finally:
+        restore_signal_handlers(previous)
+
+
+def run_cli(argv: list) -> int:
     parser = build_parser()
     try:
         args = parser.parse_args(argv)
