@@ -20,7 +20,7 @@ Runs the loop of [design 009](../../docs/designs/009_ship_it_issue_to_pr_pipelin
 * [governance](../../rules/global-agents.md) — provenance and human-only gates
 * EGM `/egm-*` skills — only when the P1 probe passes
 
-Apply [shared root and readability rules](../../rules/global-agents.md#canonical-resources); resolve links from `ARTIFICE_ROOT/skills/ship-it/`.
+From this file's physical directory, apply the [canonical resource policy](../../rules/global-agents.md#canonical-resources); then resolve links from `ARTIFICE_ROOT/skills/ship-it/`.
 
 ## 1. P0 — Guards
 

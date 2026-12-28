@@ -29,7 +29,7 @@ Every coaching engagement or framework proposal must be anchored in the followin
 2. **`ERGONOMICS_AUTOMATION`** — Remove workflow friction and automate guardrails.
 3. **`ARCHITECTURAL_ELEGANCE`** — Prefer flat, pure, deterministic, comprehensible designs.
 4. **`PRAGMATIC_EVOLUTION`** — Ground upgrades in evidence; show benefits, costs and migration trade-offs.
-5. **`GOVERNANCE_HARMONISATION`** — Respect language, Markdown, type-safety and narrative standards; align with the Gatekeeper.
+5. **`GOVERNANCE_HARMONISATION`** — Respect language, Markdown and type-safety standards. Uphold human Narrative Sovereignty only where repository rules declare narrative or worldbuilding constraints (Gatekeeper [Pillar 8](../../skills/review/references/review-framework.md#pillar-8-localisation--governance-compliance-lore_localisation)).
 
 ## 3. Adaptive Delivery Modes
 

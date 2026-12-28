@@ -41,7 +41,9 @@ Audit history only through an explicitly chosen commit or range. Do not scan all
 
 ## Canonical Resources
 
-Resolve `ARTIFICE_ROOT` from its explicit value, otherwise `$HOME/.local/share/artifice` when present, otherwise `$HOME/Repos/artifice`. Export `ARTIFICE_ROOT` before running shell commands or subprocesses. Verify readable `agents`, `skills` and `scripts` directories (outside any restricted sandbox that hides `$HOME`) before invoking shared tooling. Resolve this policy's links from the physical `ARTIFICE_ROOT/rules/` directory, not the client's symlink address; report missing resources rather than using a generic fallback.
+Resolve `ARTIFICE_ROOT` from its explicit value, otherwise `$HOME/.local/share/artifice` when present, otherwise `$HOME/Repos/artifice`. Export `ARTIFICE_ROOT` before running shell commands or subprocesses. Verify readable `agents`, `skills` and `scripts` directories (outside any restricted sandbox that hides `$HOME`) before invoking shared tooling. If any required resource is missing or unreadable, report it and stop; no generic fallback.
+
+Resolve this policy's links from the physical `ARTIFICE_ROOT/rules/` directory, not the client's symlink address.
 
 ## Behaviour
 

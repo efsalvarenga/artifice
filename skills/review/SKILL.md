@@ -18,7 +18,7 @@ Evaluate PRs, diffs, files or designs using **The Gatekeeper** and the **8-Pilla
 * [8-Pillar rubric](references/review-framework.md)
 * [Invariant dossier compiler](../../scripts/build_review_dossier.py)
 
-Apply [shared root, directory and link rules](../../rules/global-agents.md#canonical-resources); resolve links from `ARTIFICE_ROOT/skills/review/`.
+From this file's physical directory, apply the [canonical resource policy](../../rules/global-agents.md#canonical-resources); then resolve links from `ARTIFICE_ROOT/skills/review/`.
 
 ## 1. Ingest Invariants
 

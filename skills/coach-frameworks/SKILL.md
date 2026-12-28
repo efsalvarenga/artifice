@@ -18,7 +18,7 @@ This skill orchestrates a strategic framework evaluation, developer experience a
 * **Developer Coach Agent Definition:** [`../../agents/developer-coach/agent.md`](../../agents/developer-coach/agent.md)
 * **Detailed 5-Pillar Rubric & Reconnaissance Guide:** [`references/coaching-framework.md`](./references/coaching-framework.md)
 
-Apply [shared root, directory and writing rules](../../rules/global-agents.md#canonical-resources); resolve links from `ARTIFICE_ROOT/skills/coach-frameworks/`.
+From this file's physical directory, apply the [canonical resource policy](../../rules/global-agents.md#canonical-resources) and [writing standards](../../rules/global-agents.md#writing); then resolve links from `ARTIFICE_ROOT/skills/coach-frameworks/`.
 
 ## Step-by-Step Coaching Procedure
 
