@@ -10,12 +10,14 @@ import argparse
 import base64
 import json
 import os
+import socket
 import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
 
 MAX_FILE_BYTES = 50 * 1024 * 1024  # 50 MiB, matching Mistral OCR limits
+HTTP_TIMEOUT_SECONDS = 60
 
 SUPPORTED_MIME_TYPES = {
     ".pdf": "application/pdf",
@@ -24,6 +26,18 @@ SUPPORTED_MIME_TYPES = {
     ".jpeg": "image/jpeg",
     ".webp": "image/webp",
 }
+
+
+class MissingApiKeyError(RuntimeError):
+    """Raised when no Mistral API key can be resolved."""
+
+
+def timeout_seconds(value: str) -> int:
+    """Parse a whole-second HTTP timeout of at least one second."""
+    seconds = int(value)
+    if seconds < 1:
+        raise argparse.ArgumentTypeError("must be a whole number of seconds >= 1")
+    return seconds
 
 
 def get_api_key() -> str:
@@ -42,8 +56,7 @@ def get_api_key() -> str:
         except OSError:
             pass
 
-    print("Error: MISTRAL_API_KEY not found in environment or ~/.vibe/.env", file=sys.stderr)
-    sys.exit(1)
+    raise MissingApiKeyError("MISTRAL_API_KEY not found in environment or ~/.vibe/.env")
 
 
 def process_document(
@@ -51,6 +64,7 @@ def process_document(
     model: str = "mistral-ocr-latest",
     api_key: str | None = None,
     include_images: bool = False,
+    timeout: int = HTTP_TIMEOUT_SECONDS,
 ) -> dict:
     """Send document to Mistral OCR endpoint."""
     api_key = api_key or get_api_key()
@@ -107,7 +121,7 @@ def process_document(
     req.data = json.dumps(req_body).encode("utf-8")
 
     try:
-        with urllib.request.urlopen(req) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as err:
         err_body = err.read().decode("utf-8")
@@ -117,6 +131,11 @@ def process_document(
         except Exception:
             msg = err_body
         raise RuntimeError(f"OCR API request failed (HTTP {err.code}): {msg}") from err
+    except (TimeoutError, socket.timeout, urllib.error.URLError) as err:
+        reason = getattr(err, "reason", err)
+        if isinstance(reason, (TimeoutError, socket.timeout)):
+            raise RuntimeError(f"OCR API request timed out after {timeout} s") from err
+        raise RuntimeError(f"OCR API request failed: {reason}") from err
 
 
 def main():
@@ -131,6 +150,12 @@ def main():
     parser.add_argument(
         "-o", "--output", help="Write output to specified file instead of stdout."
     )
+    parser.add_argument(
+        "--timeout",
+        type=timeout_seconds,
+        default=HTTP_TIMEOUT_SECONDS,
+        help=f"HTTP request timeout in whole seconds (default: {HTTP_TIMEOUT_SECONDS}).",
+    )
 
     args = parser.parse_args()
 
@@ -142,7 +167,7 @@ def main():
             if not out_path.parent.is_dir():
                 raise FileNotFoundError(f"Output directory does not exist: {out_path.parent}")
 
-        result = process_document(args.file_or_url, model=args.model)
+        result = process_document(args.file_or_url, model=args.model, timeout=args.timeout)
 
         if args.json:
             output_text = json.dumps(result, indent=2)
