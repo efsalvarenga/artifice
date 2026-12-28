@@ -4,9 +4,11 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 import os
+import socket
 import sys
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -45,6 +47,86 @@ class MistralOCRTests(unittest.TestCase):
 
         with patch.dict(os.environ, {"VIBE_HOME": str(vibe_home)}, clear=True):
             self.assertEqual(mistral_ocr.get_api_key(), "custom-vibe-home-key")
+
+    def test_get_api_key_raises_typed_error_without_exiting(self):
+        stderr = io.StringIO()
+        with patch.dict(os.environ, {}, clear=True), \
+             patch("pathlib.Path.home", return_value=self.root), \
+             redirect_stderr(stderr):
+            with self.assertRaises(mistral_ocr.MissingApiKeyError) as ctx:
+                mistral_ocr.get_api_key()
+
+        self.assertIsInstance(ctx.exception, RuntimeError)
+        self.assertEqual(str(ctx.exception), "MISTRAL_API_KEY not found in environment or ~/.vibe/.env")
+        self.assertEqual(stderr.getvalue(), "")
+
+    def ok_response(self):
+        mock_response = MagicMock()
+        mock_response.read.return_value = json.dumps({"pages": [{"markdown": "ok"}]}).encode("utf-8")
+        mock_response.__enter__.return_value = mock_response
+        return mock_response
+
+    def test_main_passes_explicit_default_and_override_timeout_to_urlopen(self):
+        cases = (
+            (["mistral_ocr.py", "https://example.com/doc.pdf"], 60),
+            (["mistral_ocr.py", "--timeout", "5", "https://example.com/doc.pdf"], 5),
+            (["mistral_ocr.py", "--timeout", "1", "https://example.com/doc.pdf"], 1),
+        )
+        for argv, expected in cases:
+            with self.subTest(argv=argv):
+                with patch.dict(os.environ, {"MISTRAL_API_KEY": "test-key"}), \
+                     patch.object(sys, "argv", argv), \
+                     patch("urllib.request.urlopen", return_value=self.ok_response()) as mock_urlopen, \
+                     redirect_stdout(io.StringIO()):
+                    self.assertIsNone(mistral_ocr.main())
+                mock_urlopen.assert_called_once()
+                self.assertEqual(mock_urlopen.call_args.kwargs.get("timeout"), expected)
+
+    def test_main_rejects_invalid_timeout_with_exit_two(self):
+        for value in ("0", "-3", "1.5", "abc"):
+            with self.subTest(value=value):
+                stderr = io.StringIO()
+                with patch.dict(os.environ, {"MISTRAL_API_KEY": "test-key"}), \
+                     patch.object(sys, "argv", ["mistral_ocr.py", "--timeout", value, "doc.pdf"]), \
+                     patch("urllib.request.urlopen") as mock_urlopen, \
+                     redirect_stderr(stderr):
+                    with self.assertRaises(SystemExit) as ctx:
+                        mistral_ocr.main()
+                self.assertEqual(ctx.exception.code, 2)
+                self.assertIn("argument --timeout:", stderr.getvalue())
+                mock_urlopen.assert_not_called()
+
+    def test_process_document_wraps_timeout_and_url_errors(self):
+        timeout_errors = (
+            TimeoutError("timed out"),
+            socket.timeout("timed out"),
+            urllib.error.URLError(socket.timeout("timed out")),
+        )
+        for err in timeout_errors:
+            for timeout, label in ((None, "60 s"), (7, "7 s")):
+                with self.subTest(err=repr(err), timeout=timeout):
+                    kwargs = {} if timeout is None else {"timeout": timeout}
+                    with patch("urllib.request.urlopen", side_effect=err):
+                        with self.assertRaises(RuntimeError) as ctx:
+                            mistral_ocr.process_document("https://example.com/doc.pdf", api_key="k", **kwargs)
+                    self.assertEqual(str(ctx.exception), f"OCR API request timed out after {label}")
+                    self.assertIs(ctx.exception.__cause__, err)
+
+        url_err = urllib.error.URLError(ConnectionRefusedError(61, "Connection refused"))
+        with patch("urllib.request.urlopen", side_effect=url_err):
+            with self.assertRaises(RuntimeError) as ctx:
+                mistral_ocr.process_document("https://example.com/doc.pdf", api_key="k")
+        self.assertIn("OCR API request failed", str(ctx.exception))
+        self.assertIn("Connection refused", str(ctx.exception))
+        self.assertIs(ctx.exception.__cause__, url_err)
+
+        http_err = urllib.error.HTTPError(
+            "https://api.mistral.ai/v1/ocr", 503, "Service Unavailable", {}, io.BytesIO(b'{"message": "busy"}')
+        )
+        with patch("urllib.request.urlopen", side_effect=http_err):
+            with self.assertRaises(RuntimeError) as ctx:
+                mistral_ocr.process_document("https://example.com/doc.pdf", api_key="k")
+        self.assertEqual(str(ctx.exception), "OCR API request failed (HTTP 503): busy")
 
     def test_ocr_process_document_url(self):
         mock_response = MagicMock()
@@ -167,7 +249,9 @@ class MistralOCRTests(unittest.TestCase):
              redirect_stderr(json_stderr):
             self.assertIsNone(mistral_ocr.main())
 
-        mock_proc.assert_called_once_with("doc.pdf", model="mistral-ocr-custom")
+        mock_proc.assert_called_once_with(
+            "doc.pdf", model="mistral-ocr-custom", timeout=mistral_ocr.HTTP_TIMEOUT_SECONDS
+        )
         self.assertEqual(json.loads(json_stdout.getvalue()), payload)
         self.assertEqual(json_stderr.getvalue(), "")
 
