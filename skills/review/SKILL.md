@@ -18,7 +18,7 @@ Evaluate PRs, diffs, files or designs using **The Gatekeeper** and the **8-Pilla
 * [8-Pillar rubric](references/review-framework.md)
 * [Invariant dossier compiler](../../scripts/build_review_dossier.py)
 
-Resolve and export `ARTIFICE_ROOT` from its explicit value when set, otherwise `$HOME/.local/share/artifice` when present, otherwise `$HOME/Repos/artifice`, and resolve links from `ARTIFICE_ROOT/skills/review/`. Verify readable `agents`, `skills` and `scripts` directories; stop on failure.
+From this file's physical directory, apply the [canonical resource policy](../../rules/global-agents.md#canonical-resources); then resolve links from `ARTIFICE_ROOT/skills/review/`.
 
 ## 1. Ingest Invariants
 
@@ -37,7 +37,7 @@ Guardrails: per-lens timeout budget 600 s (harness-enforced); a lens exceeding i
 
 ## 3. Coordinator-Owned GitHub Posting (comment-only)
 
-Only the stateful coordinator posts or updates its own PR comments; labels, closes, title/body edits, and merges require an explicit human gate. Post via `scripts/review_comment.py` (sanitisation, anchored idempotency with bot-author filtering when `app_slug` is configured, fail-closed `scripts/gh-bot` routing — verify outside a sandbox before passing `--allow-human-gh` — bounded retries, and `.gitignore`-checked logging; see `--help`):
+Only the stateful coordinator posts or updates its own PR comments; labels, closes and title/body edits require an explicit human gate. Follow the [human-only merge boundary](../../rules/global-agents.md#approval--git). Post via `scripts/review_comment.py` (sanitisation, anchored idempotency with bot-author filtering when `app_slug` is configured, fail-closed `scripts/gh-bot` routing — verify outside a sandbox before `--allow-human-gh` — bounded retries, `.gitignore`-checked logging; see `--help`):
 
 ```bash
 python3 "${ARTIFICE_ROOT:-$HOME/Repos/artifice}/scripts/review_comment.py" \

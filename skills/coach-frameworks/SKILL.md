@@ -18,7 +18,7 @@ This skill orchestrates a strategic framework evaluation, developer experience a
 * **Developer Coach Agent Definition:** [`../../agents/developer-coach/agent.md`](../../agents/developer-coach/agent.md)
 * **Detailed 5-Pillar Rubric & Reconnaissance Guide:** [`references/coaching-framework.md`](./references/coaching-framework.md)
 
-Resolve `ARTIFICE_ROOT` from an explicit value, `$HOME/.local/share/artifice` when present, or `$HOME/Repos/artifice`, and resolve links from `ARTIFICE_ROOT/skills/coach-frameworks/`.
+From this file's physical directory, apply the [canonical resource policy](../../rules/global-agents.md#canonical-resources) and [writing standards](../../rules/global-agents.md#writing); then resolve links from `ARTIFICE_ROOT/skills/coach-frameworks/`.
 
 ## Step-by-Step Coaching Procedure
 
@@ -39,19 +39,7 @@ Resolve `ARTIFICE_ROOT` from an explicit value, `$HOME/.local/share/artifice` wh
 
 ### Step 3: Dispatch or Execute the `developer-coach` Evaluation
 
-* Adopt the **Principal Developer Coach ("The Catalyst")** persona (or delegate to the registered coach defined in [`../../agents/developer-coach/agent.md`](../../agents/developer-coach/agent.md)).
-* Filter all findings and proposals through the **5 Coaching Pillars**:
-  1. `ECOSYSTEM_SCOUTING` — Proven precedents over reinvented wheels
-  2. `ERGONOMICS_AUTOMATION` — Guardrails as paths of least resistance
-  3. `ARCHITECTURAL_ELEGANCE` — Flat, pure, comprehensible designs
-  4. `PRAGMATIC_EVOLUTION` — Tangible velocity gains with phased migration plans
-  5. `GOVERNANCE_HARMONISATION` — British English, Markdown cleanliness, type safety
-* **Apply the 4-Test Lesson Acceptance Gate (Default = DISCARD):**
-  When evaluating tooling feedback or proposed additions to `AGENTS.md` / `SKILL.md`:
-  1. *Measured Cost:* Stemmed from an actual failure or defect.
-  2. *Uncovered (Search First):* No existing broader rule already covers it.
-  3. *Generalises:* Applies across projects, not a one-off local quirk.
-  4. *Changes Decisions & Cannot Be Automated:* Prefer code, linters, or types over prose instructions.
+* Adopt the persona, five coaching pillars and 4-Test Lesson Acceptance Gate in [`developer-coach`](../../agents/developer-coach/agent.md); its default verdict is **DISCARD**.
 
 ### Step 4: Synthesise & Deliver Recommendations
 

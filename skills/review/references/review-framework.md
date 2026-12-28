@@ -11,7 +11,7 @@ This reference defines the formal evaluation rubric used by the **Principal Code
   * **Stage 9 Readiness Provenance:** For changesets backed by a `docs/designs/` specification, does the PR description or `Design-Review:` commit provenance record upstream `egm-review` Stage 9 (Implementation Readiness Test) completion or explicit human sign-off?
   * Are all state schemas, invariants, and edge cases defined in the specification implemented?
   * Are module boundaries respected (e.g. headless core separated from UI/client)?
-  * Is the interface minimal, cohesive, and decoupled?
+  * Is the interface minimal, cohesive, and decoupled, with no circular or leaking dependencies?
 * **Blocking Triggers:**
   * Architectural drift or deviation from the approved `docs/designs/` specification.
   * Omission of promised specification invariants or edge cases.
@@ -25,6 +25,7 @@ This reference defines the formal evaluation rubric used by the **Principal Code
   * Are state transitions safe, correct, and idempotent where required?
   * Are boundary conditions (null/empty inputs, capacity limits, collections) protected?
   * Are operations deterministic across environments (no unseeded randomness or clock drift in core logic)?
+  * Are functions pure where purity is expected?
 * **Active Edge-Case Probing ("Pry There"):**
   * Explicitly identify 2–3 concrete boundary edge cases in the changed code (e.g. empty collections, zero/negative inputs, capacity limits, race conditions, or unhandled exceptions).
   * Pry into how the implementation behaves on those inputs and assert whether automated tests explicitly cover them.
@@ -44,6 +45,7 @@ This reference defines the formal evaluation rubric used by the **Principal Code
 
 * **What to Check:**
   * Are unit and integration tests provided for every new code path and edge case?
+  * Does every bug fix include a regression test that reproduces the original defect, even when it adds no new code path?
   * Do existing and new test suites pass cleanly?
   * Do project verification scripts (`npm test`, `pytest`, `cargo test`, `./scripts/verify*`) exit with zero errors?
 * **Blocking Triggers:**
@@ -72,6 +74,7 @@ This reference defines the formal evaluation rubric used by the **Principal Code
   * Are type definitions strict (no unapproved `any` or loose casts)?
   * Does the code adhere to the project's linter and formatter standards?
   * Is the branch isolated (not committing directly to `main`)?
+  * Do commit subjects follow Conventional Commits?
 * **Blocking Triggers:**
   * Type-safety bypasses, lint errors, or direct unreviewed commits to `main`.
 

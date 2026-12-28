@@ -2,39 +2,18 @@
 
 This reference details the operational methodologies, reconnaissance rubrics, and evaluation standards utilised by the **Principal Developer Coach ("The Catalyst")** (`developer-coach`) across the local repository ecosystem and external state-of-the-art sources.
 
-## 1. Core Coaching Rubrics & Evaluation Dimensions
+## 1. Coaching Rubric
 
-When auditing existing frameworks or evaluating proposed alternatives, the coach assesses six fundamental dimensions:
+Use the five coaching pillars in [`developer-coach`](../../../agents/developer-coach/agent.md). The six evidence dimensions below are cross-cutting, not paired one-to-one with pillars. Consider all six across every evaluation; each pillar may draw on whichever dimensions inform its judgement.
 
-### Dimension 1: Velocity & Cognitive Overhead (`VELOCITY`)
-
-* **Assessment:** Does the framework enable fast iteration, or does it demand excessive cognitive overhead and ceremony for trivial additions?
-* **Scouting Indicators:** How many files must be touched to add a single feature or module? Is there boilerplate that can be automated?
-
-### Dimension 2: Architectural Integrity & State Isolation (`INTEGRITY`)
-
-* **Assessment:** Does the architecture enforce clear boundaries and single-direction data flow?
-* **Scouting Indicators:** Are core business models strictly isolated from external presentation layers or volatile third-party APIs?
-
-### Dimension 3: Type Safety & Compiler Assistance (`TYPES`)
-
-* **Assessment:** Does the codebase harness strict static typing to make invalid states unrepresentable?
-* **Scouting Indicators:** Discriminated unions, immutable data structures, exhaustive pattern matching, and runtime schema validators.
-
-### Dimension 4: Verification Rigour & Test Ergonomics (`TESTABILITY`)
-
-* **Assessment:** How straightforward is it to write and maintain tests?
-* **Scouting Indicators:** Clean test fixtures, fast execution, and deterministic assertions over fragile mocking.
-
-### Dimension 5: Ecosystem Harmony & Portability (`PORTABILITY`)
-
-* **Assessment:** Can utilities, scripts, and architectural concepts be shared cleanly across sibling repositories adjacent to the confirmed target?
-* **Scouting Indicators:** Shared script standards, consistent configuration conventions, and modular interoperability.
-
-### Dimension 6: Governance Ergonomics (`GOVERNANCE`)
-
-* **Assessment:** Does the framework make adherence to guidelines (British English, Markdown cleanliness, Conventional Commits) natural rather than punitive?
-* **Scouting Indicators:** Pre-commit hooks, automated formatting, linting rules, and clear diagnostics.
+| Evidence dimension | Assess |
+| --- | --- |
+| `VELOCITY` | Iteration speed, cognitive overhead, boilerplate and number of files per change. |
+| `INTEGRITY` | Boundaries, state isolation and direction of data flow. |
+| `TYPES` | Compiler assistance, strict types and making invalid states unrepresentable. |
+| `TESTABILITY` | Test ergonomics, fixture quality, speed and deterministic assertions. |
+| `PORTABILITY` | Reusable patterns and interoperability across authorised sibling projects. |
+| `GOVERNANCE` | How naturally tooling enforces standards and gives clear diagnostics. |
 
 ## 2. Reconnaissance Guide: Sibling Ecosystem Scouting
 
