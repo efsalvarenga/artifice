@@ -23,7 +23,7 @@ Work contract-first: make the invariant test fail, implement the smallest determ
 
 ## 2. Invariant & Contract Ingestion
 
-Resolve `ARTIFICE_ROOT` and verify its required directories per [shared governance](../../rules/global-agents.md#canonical-resources). Before design-backed code or tests, confirm Stage 9 readiness or explicit human sign-off (design-free chores and hotfixes are exempt), then ingest repository invariants:
+Resolve `ARTIFICE_ROOT` and verify its required directories per [shared governance](../../rules/global-agents.md#canonical-resources). Before design-backed code or tests, confirm `egm-review` Stage 9 (Implementation Readiness Test) or explicit human sign-off (design-free chores and hotfixes are exempt), then ingest repository invariants:
 1. **Ingest Repository Invariants:**
    ```bash
    python3 "${ARTIFICE_ROOT:-$HOME/Repos/artifice}/scripts/build_review_dossier.py" .

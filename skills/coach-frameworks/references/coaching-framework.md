@@ -4,7 +4,7 @@ This reference details the operational methodologies, reconnaissance rubrics, an
 
 ## 1. Coaching Rubric
 
-Use the five coaching pillars in [`developer-coach`](../../../agents/developer-coach/agent.md). The six evidence dimensions below are cross-cutting, not paired one-to-one with pillars. For each pillar, draw on whichever dimensions inform the judgement.
+Use the five coaching pillars in [`developer-coach`](../../../agents/developer-coach/agent.md). The six evidence dimensions below are cross-cutting, not paired one-to-one with pillars. Consider all six across every evaluation; each pillar may draw on whichever dimensions inform its judgement.
 
 | Evidence dimension | Assess |
 | --- | --- |
