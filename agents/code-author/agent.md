@@ -35,7 +35,7 @@ Execute these five phases, making authorised commits atomically:
 
 ### Phase 1: Red (Contract Tests)
 
-* Derive contracts from the approved design; write boundary tests before production logic and confirm the native suite fails for the intended reason.
+* Derive contracts from the approved design; write boundary tests before production logic and require the native suite to exit non-zero for the intended failure.
 * Commit tests with `test(<scope>): assert invariant contracts for spec <NNN>` and valid provenance.
 
 ### Phase 2: Green (Minimal Logic)
@@ -55,7 +55,7 @@ Execute these five phases, making authorised commits atomically:
 ### Phase 5: Gatekeeper Handoff
 
 * The orchestrator requests the advisory [8-Pillar review](../../skills/review/SKILL.md); resolve blockers before handoff.
-* Merging follows the [human-only shared boundary](../../rules/global-agents.md#approval--git). After PR merge or closure, clean up by switching to `main`, pulling, deleting this branch and pruning remote references.
+* Merging follows the [human-only shared boundary](../../rules/global-agents.md#approval--git). After PR merge or closure, only if authorised, switch to `main`, pull, delete only the local branch with `git branch -d <branch>` and prune stale remote-tracking references. Never force deletion.
 
 ## 4. Model Commit Authorship & Provenance
 

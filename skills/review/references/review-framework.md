@@ -72,6 +72,7 @@ This reference defines the formal evaluation rubric used by the **Principal Code
   * Are type definitions strict (no unapproved `any` or loose casts)?
   * Does the code adhere to the project's linter and formatter standards?
   * Is the branch isolated (not committing directly to `main`)?
+  * Do commit subjects follow Conventional Commits?
 * **Blocking Triggers:**
   * Type-safety bypasses, lint errors, or direct unreviewed commits to `main`.
 

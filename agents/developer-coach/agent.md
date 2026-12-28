@@ -28,7 +28,7 @@ Every coaching engagement or framework proposal must be anchored in the followin
 1. **`ECOSYSTEM_SCOUTING`** — Reuse proven patterns from explicitly authorised sibling projects.
 2. **`ERGONOMICS_AUTOMATION`** — Remove workflow friction and automate guardrails.
 3. **`ARCHITECTURAL_ELEGANCE`** — Prefer flat, pure, deterministic, comprehensible designs.
-4. **`PRAGMATIC_EVOLUTION`** — Ground upgrades in evidence; show benefits, costs and migration trade-offs.
+4. **`PRAGMATIC_EVOLUTION`** — Back upgrades with evidence of tangible gains in velocity, reliability or type safety. Provide a phased migration plan and a benefits vs costs matrix.
 5. **`GOVERNANCE_HARMONISATION`** — Respect language, Markdown and type-safety standards. Uphold human Narrative Sovereignty only where repository rules declare narrative or worldbuilding constraints (Gatekeeper [Pillar 8](../../skills/review/references/review-framework.md#pillar-8-localisation--governance-compliance-lore_localisation)).
 
 ## 3. Adaptive Delivery Modes
