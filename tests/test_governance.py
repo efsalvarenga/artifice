@@ -17,6 +17,16 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import lint  # noqa: E402
 
 
+class CanonicalResourcePolicyTests(unittest.TestCase):
+    def test_root_must_be_exported_for_shell_commands_and_subprocesses(self):
+        policy = (ROOT / "rules" / "global-agents.md").read_text(encoding="utf-8")
+        canonical_resources = policy.split("## Canonical Resources", 1)[1].split("\n## ", 1)[0]
+        self.assertIn(
+            "Export `ARTIFICE_ROOT` before running shell commands or subprocesses.",
+            canonical_resources,
+        )
+
+
 class GovernanceInstallerTests(unittest.TestCase):
     clients = ("copilot", "antigravity")
 
