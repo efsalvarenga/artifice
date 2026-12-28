@@ -4,6 +4,6 @@ description: Review code, branch diffs, and specifications using the eight-pilla
 tools: [read, search, execute, agent]
 ---
 
-Resolve the validated root (`ARTIFICE_ROOT` if set, otherwise `$HOME/.local/share/artifice` if present, otherwise `$HOME/Repos/artifice`), verifying readable `agents`, `skills`, and `scripts` directories.
+Resolve the root and verify readable resources per [shared policy](../../../rules/global-agents.md#canonical-resources).
 
-Before acting, read `agents/code-reviewer/agent.md` under the validated root using a read tool. Apply its Markdown body subject to active Copilot and repository instructions (including operation-specific Git permissions); its YAML frontmatter is Antigravity metadata, not Copilot tool configuration. Inherit the selected model and bind `ARTIFICE_ROOT` when running Artifice scripts. If loading fails, stop and report the missing resource; no generic fallback.
+Before acting, read `agents/code-reviewer/agent.md` under that root with a read tool. Apply its body subject to Copilot/repository instructions and Git permissions; YAML frontmatter is Antigravity metadata, not Copilot tool configuration. Inherit the selected model and bind `ARTIFICE_ROOT` for Artifice scripts. On failure, report the missing resource and stop; no fallback.
