@@ -309,9 +309,9 @@ class HealthTests(ThirdDispatchTestBase):
         env = td.git_env()
         env.update(HOME=self.home, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         env.pop("XDG_CONFIG_HOME", None)
-        subprocess.run(["git", "init", "-q", self.egm], check=True, env=env)
+        subprocess.run(["git", "init", "-q", self.egm], check=True, env=env, capture_output=True)
         subprocess.run(["git", "-C", self.egm, "-c", "user.email=t@t", "-c", "user.name=t",
-                        "commit", "-q", "--allow-empty", "-m", "egm"], check=True, env=env)
+                        "commit", "-q", "--allow-empty", "-m", "egm"], check=True, env=env, capture_output=True)
         head = subprocess.run(["git", "-C", self.egm, "rev-parse", "HEAD"], check=True, env=env,
                               capture_output=True, text=True).stdout.strip()
         args = self.validate_cli("health", "--vibe-bin", self.vibe_bin, "--egm-dir", self.egm)
