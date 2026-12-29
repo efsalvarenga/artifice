@@ -784,9 +784,10 @@ class LintAndContractTests(unittest.TestCase):
         on_disk = {p.name for p in designs.glob("[0-9][0-9][0-9]_*.md")}
         registry = designs / "README.md"
         self.assertTrue(registry.is_file(), "docs/designs/README.md lifecycle registry is missing")
-        linked = set(re.findall(r"\]\((?:\./)?([0-9]{3}_[^)#\s]+)", registry.read_text(encoding="utf-8")))
+        text = registry.read_text(encoding="utf-8")
+        rows = re.findall(r"^\|\s*\[[0-9]{3}\]\((?:\./)?([0-9]{3}_[^)#\s]+)\)", text, re.MULTILINE)
         self.assertTrue(on_disk)
-        self.assertEqual(linked, on_disk)
+        self.assertEqual(sorted(rows), sorted(on_disk))
 
     def test_build_review_dossier_omits_spec_invariant_scraper(self):
         self.assertFalse(hasattr(build_review_dossier, "extract_spec_invariants"))
