@@ -542,6 +542,14 @@ def check_bash_syntax(target_dir: str) -> int:
     return errors
 
 
+def is_artifice_checkout(target_dir: str) -> bool:
+    """True when target_dir is the checkout containing this lint.py; any OSError means it is not."""
+    try:
+        return os.path.samefile(target_dir, ARTIFICE_CHECKOUT)
+    except OSError:
+        return False
+
+
 def canonical_prompt_files(target_dir: str) -> list:
     """Auto-discover canonical prompts: every agents/*/agent.md and skills/*/SKILL.md."""
     found = []
@@ -641,8 +649,8 @@ def lint_repository(target_dir: str) -> int:
         print(f"  {GREEN}✓{NC} All Bash scripts pass native syntax checks.")
 
     print(f"\n{BOLD}6. Auditing Artifice Canonical Prompts (checkout only)...{NC}")
-    if os.path.realpath(target_dir) != ARTIFICE_CHECKOUT:
-        print("  - Skipped (target is not the canonical Artifice checkout).")
+    if not is_artifice_checkout(target_dir):
+        print(f"  - Skipped (target is not the checkout containing this lint.py: {ARTIFICE_CHECKOUT}).")
     else:
         prompt_errors = check_artifice_prompts(target_dir)
         total_errors += prompt_errors
