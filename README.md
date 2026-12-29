@@ -45,6 +45,8 @@ artifice/
 └── tests/                        # Standard-library unit & black-box installer tests
 ```
 
+The [Design Lifecycle Registry](docs/designs/README.md) records the current lifecycle state of every design specification; design `Status` headers are immutable historical records.
+
 ## Task Tracking & Feedback
 
 [GitHub Issues](https://github.com/efsalvarenga/artifice/issues) is the source of truth for active tasks, roadmap work, and cross-project tooling feedback. Create or update an issue rather than maintaining a local task board.

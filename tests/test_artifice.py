@@ -779,6 +779,18 @@ class LintAndContractTests(unittest.TestCase):
                 with redirect_stdout(io.StringIO()):
                     self.assertEqual(lint.lint_repository(str(root)), 0)
 
+    def test_design_lifecycle_registry_links_every_design(self):
+        designs = REPO_ROOT / "docs" / "designs"
+        on_disk = {p.name for p in designs.glob("[0-9][0-9][0-9]_*.md")}
+        registry = designs / "README.md"
+        self.assertTrue(registry.is_file(), "docs/designs/README.md lifecycle registry is missing")
+        text = registry.read_text(encoding="utf-8")
+        rows = re.findall(r"^\|\s*\[([0-9]{3})\]\((?:\./)?(([0-9]{3})_[^)#\s]+)\)", text, re.MULTILINE)
+        self.assertTrue(on_disk)
+        self.assertEqual(sorted(target for _, target, _ in rows), sorted(on_disk))
+        for label, target, prefix in rows:
+            self.assertEqual(label, prefix, f"row [{label}] links {target}")
+
     def test_build_review_dossier_omits_spec_invariant_scraper(self):
         self.assertFalse(hasattr(build_review_dossier, "extract_spec_invariants"))
         self.assertFalse(hasattr(build_review_dossier, "find_decisions_file"))
