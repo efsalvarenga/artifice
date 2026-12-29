@@ -590,7 +590,7 @@ def check_artifice_prompts(target_dir: str) -> int:
         print(f"    {RED}Canonical prompt budget exceeded{NC}: {measurement}.")
         errors += 1
     elif unreadable:
-        print(f"    {RED}Canonical prompt budget unverified{NC}: {measurement}.")
+        print(f"    {RED}Canonical prompt audit unverified{NC}: {measurement}.")
     else:
         print(f"  {GREEN}✓{NC} Canonical prompts are within the aggregate budget ({measurement}).")
     if not errors and not unreadable:

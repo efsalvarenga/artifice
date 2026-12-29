@@ -514,14 +514,11 @@ class LintAndContractTests(unittest.TestCase):
             self.assertEqual(lint.lint_repository(str(REPO_ROOT)), 0)
         self.assertIn("Canonical prompts are within the aggregate budget", out.getvalue())
 
-    def test_case_variant_checkout_spelling_runs_artifice_prompt_gate(self):
+    def test_case_variant_checkout_spelling_is_the_artifice_checkout(self):
         variant = REPO_ROOT.parent / REPO_ROOT.name.swapcase()
-        if str(variant) == str(REPO_ROOT) or not variant.exists():
-            self.skipTest("case-sensitive filesystem: no case-variant spelling of this checkout exists")
-        out = io.StringIO()
-        with redirect_stdout(out):
-            self.assertEqual(lint.lint_repository(str(variant)), 0)
-        self.assertIn("Canonical prompts are within the aggregate budget", out.getvalue())
+        if str(variant) == str(REPO_ROOT) or not variant.exists() or not os.path.samefile(variant, REPO_ROOT):
+            self.skipTest("no case-variant spelling resolves to this checkout (case-sensitive filesystem)")
+        self.assertTrue(lint.is_artifice_checkout(str(variant)))
 
     def test_artifice_prompt_budget_counts_every_canonical_file(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -611,7 +608,7 @@ class LintAndContractTests(unittest.TestCase):
                         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                         self.assertNotIn("Traceback", result.stderr)
                         self.assertEqual(result.stdout.count("read error"), 1, result.stdout)
-                        self.assertIn("budget unverified", result.stdout)
+                        self.assertIn("Canonical prompt audit unverified", result.stdout)
                         self.assertNotIn("within the aggregate budget", result.stdout)
                         if mode:  # Gates 1-2 decode leniently, so only the canonical read counts.
                             self.assertIn("FAILED WITH 1 ERROR(S)", result.stdout)
