@@ -512,7 +512,16 @@ class LintAndContractTests(unittest.TestCase):
         out = io.StringIO()
         with redirect_stdout(out):
             self.assertEqual(lint.lint_repository(str(REPO_ROOT)), 0)
-        self.assertNotIn("not the canonical Artifice checkout", out.getvalue())
+        self.assertIn("Canonical prompts are within the aggregate budget", out.getvalue())
+
+    def test_case_variant_checkout_spelling_runs_artifice_prompt_gate(self):
+        variant = REPO_ROOT.parent / REPO_ROOT.name.swapcase()
+        if str(variant) == str(REPO_ROOT) or not variant.exists():
+            self.skipTest("case-sensitive filesystem: no case-variant spelling of this checkout exists")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(lint.lint_repository(str(variant)), 0)
+        self.assertIn("Canonical prompts are within the aggregate budget", out.getvalue())
 
     def test_artifice_prompt_budget_counts_every_canonical_file(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -577,7 +586,7 @@ class LintAndContractTests(unittest.TestCase):
 
             result = run(REPO_ROOT / "scripts/lint.py", consumer)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn("not the canonical Artifice checkout", result.stdout)
+            self.assertIn(f"Skipped (target is not the checkout containing this lint.py: {REPO_ROOT}).", result.stdout)
             for label in labels:
                 self.assertNotIn(label, result.stdout)
             for target in (tooling, alias):
