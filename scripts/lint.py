@@ -3,6 +3,7 @@
 
 Audits Markdown formatting cleanliness, link integrity, YAML frontmatter syntax,
 and Core Diet line/word ceilings across skills, agents, and global AGENTS.md.
+Artifice-only canonical prompt checks run only when the target is this checkout.
 Strictly returns 0 on complete pass, non-zero on any failure.
 """
 
@@ -23,15 +24,23 @@ FENCED_CODE_PATTERN = re.compile(r"```.*?```", re.DOTALL)
 INLINE_CODE_PATTERN = re.compile(r"`[^`\n]+`")
 LINK_PATTERN = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 
-CANONICAL_GLOBAL_AGENTS_MD = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "rules", "global-agents.md"
-)
+ARTIFICE_CHECKOUT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+CANONICAL_GLOBAL_AGENTS_MD = os.path.join(ARTIFICE_CHECKOUT, "rules", "global-agents.md")
+CANONICAL_WORD_LIMIT = 3750
+HOME_PATH_PATTERN = re.compile(r"/(?:Users|home)/")
+HOME_PLACEHOLDER_PATTERN = re.compile(r"/(?:Users|home)/(?:\.\.\.|<[^>/\s]+>)(?![A-Za-z0-9._-])")
+ARTIFICE_FALLBACK = "${ARTIFICE_ROOT:-$HOME/Repos/artifice}"
+ARTIFICE_SCRIPTS_PATTERN = re.compile(r'(\$(?:ARTIFICE_ROOT|\{ARTIFICE_ROOT(?![A-Za-z0-9_])[^}]*\}))"?/scripts/')
 GLOBAL_AGENTS_MD = os.environ.get("GLOBAL_AGENTS_PATH")
 GLOBAL_LINE_LIMIT = 140
 GLOBAL_WORD_LIMIT = 1400
 SKILL_LINE_LIMIT = 180
 SKILL_WORD_LIMIT = 1000
 AGENT_WORD_LIMIT = 900
+CANONICAL_PROMPTS = (
+    ("skills", "SKILL.md", SKILL_WORD_LIMIT, SKILL_LINE_LIMIT),
+    ("agents", "agent.md", AGENT_WORD_LIMIT, None),
+)
 COPILOT_TOOLS = {
     "code-author": {"read", "search", "edit", "execute", "agent"},
     "code-reviewer": {"read", "search", "execute", "agent"},
@@ -447,28 +456,23 @@ def check_core_diet(target_dir: str) -> int:
             )
             diet_errors += 1
 
-    for directory, filename, word_limit, line_limit in (
-        ("skills", "SKILL.md", SKILL_WORD_LIMIT, SKILL_LINE_LIMIT),
-        ("agents", "agent.md", AGENT_WORD_LIMIT, None),
-    ):
-        base = os.path.join(target_dir, directory)
-        if not os.path.isdir(base):
-            continue
-        for entry in sorted(os.listdir(base)):
-            path = os.path.join(base, entry, filename)
-            if not os.path.isfile(path):
-                continue
-            with open(path, "r", encoding="utf-8") as f:
+    for rel_path, word_limit, line_limit in canonical_prompt_files(target_dir):
+        try:
+            with open(os.path.join(target_dir, rel_path), "r", encoding="utf-8") as f:
                 text = f.read()
-            lines, words = len(text.splitlines()), len(text.split())
-            measurement = f"{words}/{word_limit} words"
-            if line_limit is not None:
-                measurement += f", {lines}/{line_limit} lines"
-            if words <= word_limit and (line_limit is None or lines <= line_limit):
-                print(f"  {GREEN}✓{NC} {directory}/{entry}/{filename} is within budget ({measurement}).")
-            else:
-                print(f"    {RED}Core Diet exceeded{NC}: {directory}/{entry}/{filename} ({measurement}).")
-                diet_errors += 1
+        except (OSError, UnicodeError) as error:
+            print(f"    {RED}Core Diet read error{NC}: {rel_path}: {error}")
+            diet_errors += 1
+            continue
+        lines, words = len(text.splitlines()), len(text.split())
+        measurement = f"{words}/{word_limit} words"
+        if line_limit is not None:
+            measurement += f", {lines}/{line_limit} lines"
+        if words <= word_limit and (line_limit is None or lines <= line_limit):
+            print(f"  {GREEN}✓{NC} {rel_path} is within budget ({measurement}).")
+        else:
+            print(f"    {RED}Core Diet exceeded{NC}: {rel_path} ({measurement}).")
+            diet_errors += 1
 
     integrations_dir = os.path.join(target_dir, "integrations")
     if os.path.isdir(integrations_dir):
@@ -531,6 +535,69 @@ def check_bash_syntax(target_dir: str) -> int:
     return errors
 
 
+def is_artifice_checkout(target_dir: str) -> bool:
+    """True when target_dir is the checkout containing this lint.py; any OSError means it is not."""
+    try:
+        return os.path.samefile(target_dir, ARTIFICE_CHECKOUT)
+    except OSError:
+        return False
+
+
+def canonical_prompt_files(target_dir: str) -> list:
+    """Auto-discover every skills/*/SKILL.md and agents/*/agent.md as (path, word limit, line limit)."""
+    found = []
+    for directory, filename, word_limit, line_limit in CANONICAL_PROMPTS:
+        base = os.path.join(target_dir, directory)
+        if os.path.isdir(base):
+            found.extend(
+                (f"{directory}/{entry}/{filename}", word_limit, line_limit)
+                for entry in sorted(os.listdir(base))
+                if os.path.isfile(os.path.join(base, entry, filename))
+            )
+    return found
+
+
+def check_artifice_prompts(target_dir: str) -> int:
+    """Audit canonical prompts' aggregate words, home-path leakage and ARTIFICE_ROOT fallbacks.
+
+    Unreadable prompts leave the audit unverified; Core Diet counts their read errors once.
+    """
+    errors = 0
+    total_words = 0
+    unreadable = 0
+    files = canonical_prompt_files(target_dir)
+    for rel_path, _, _ in files:
+        try:
+            with open(os.path.join(target_dir, rel_path), "r", encoding="utf-8") as f:
+                text = f.read()
+        except (OSError, UnicodeError):
+            unreadable += 1
+            continue
+        total_words += len(text.split())
+        for number, line in enumerate(text.splitlines(), 1):
+            if HOME_PATH_PATTERN.search(HOME_PLACEHOLDER_PATTERN.sub("", line)):
+                print(f"    {RED}Home path leakage{NC} in {rel_path}:{number} (use a /Users/... or /home/<user> placeholder).")
+                errors += 1
+            for match in ARTIFICE_SCRIPTS_PATTERN.finditer(line):
+                if match[1] != ARTIFICE_FALLBACK:
+                    print(f"    {RED}ARTIFICE_ROOT fallback missing{NC} in {rel_path}:{number} -> '{match[1]}' (use {ARTIFICE_FALLBACK}).")
+                    errors += 1
+
+    measurement = f"{total_words}/{CANONICAL_WORD_LIMIT} words across {len(files) - unreadable} files"
+    if unreadable:
+        measurement += f"; {unreadable} unreadable, counted under Core Diet"
+    if total_words > CANONICAL_WORD_LIMIT:
+        print(f"    {RED}Canonical prompt budget exceeded{NC}: {measurement}.")
+        errors += 1
+    elif unreadable:
+        print(f"    {RED}Canonical prompt audit unverified{NC}: {measurement}.")
+    else:
+        print(f"  {GREEN}✓{NC} Canonical prompts are within the aggregate budget ({measurement}).")
+    if not errors and not unreadable:
+        print(f"  {GREEN}✓{NC} No home-path leakage; every ARTIFICE_ROOT /scripts/ expansion uses {ARTIFICE_FALLBACK}.")
+    return errors
+
+
 def lint_repository(target_dir: str) -> int:
     target_dir = os.path.abspath(target_dir)
     print(f"{BOLD}{BLUE}=== Running Static Governance Linters ==={NC}\n")
@@ -582,6 +649,15 @@ def lint_repository(target_dir: str) -> int:
     total_errors += syntax_errors
     if syntax_errors == 0:
         print(f"  {GREEN}✓{NC} All Bash scripts pass native syntax checks.")
+
+    print(f"\n{BOLD}6. Auditing Artifice Canonical Prompts (checkout only)...{NC}")
+    if not is_artifice_checkout(target_dir):
+        print(f"  - Skipped (target is not the checkout containing this lint.py: {ARTIFICE_CHECKOUT}).")
+    else:
+        prompt_errors = check_artifice_prompts(target_dir)
+        total_errors += prompt_errors
+        if prompt_errors:
+            print(f"  {RED}✗{NC} {prompt_errors} canonical prompt violation(s) found.")
 
     print("\n========================================================")
     if total_errors == 0:

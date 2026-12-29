@@ -508,27 +508,112 @@ class LintAndContractTests(unittest.TestCase):
                     self.assertIn("usage:", result.stdout + result.stderr)
                     self.assertNotIn("TOOLING_SENTINEL", result.stdout)
 
-    def test_live_repository_and_canonical_word_budget(self):
-        with redirect_stdout(io.StringIO()):
+    def test_live_repository_lints_cleanly_with_artifice_prompt_gate(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
             self.assertEqual(lint.lint_repository(str(REPO_ROOT)), 0)
+        self.assertIn("Canonical prompts are within the aggregate budget", out.getvalue())
 
-        canonical = [
-            *(REPO_ROOT / "agents" / r / "agent.md" for r in ("code-author", "code-reviewer", "developer-coach")),
-            *(REPO_ROOT / "skills" / s / "SKILL.md" for s in ("review", "coach-frameworks", "ship-it")),
-        ]
-        total_words = sum(len(p.read_text(encoding="utf-8").split()) for p in canonical)
-        self.assertLessEqual(total_words, 3750)
-        placeholder_re = re.compile(r"/(?:Users|home)/(?:\.\.\.|<[^>/\s]+>)(?![A-Za-z0-9._-])")
-        self.assertEqual(placeholder_re.sub("", "`/Users/...` `/home/<user>/x`"), "`` `/x`")
-        self.assertIn("/Users/", placeholder_re.sub("", "/Users/alice/repo"))
-        self.assertIn("/home/", placeholder_re.sub("", "/home/alice/repo"))
-        for path in canonical:
-            text = path.read_text(encoding="utf-8")
-            cleaned = placeholder_re.sub("", text)
-            self.assertNotIn("/Users/", cleaned)
-            self.assertNotIn("/home/", cleaned)
-            if "/scripts/" in text:
-                self.assertIn("${ARTIFICE_ROOT:-$HOME/Repos/artifice}", text)
+    def test_case_variant_checkout_spelling_is_the_artifice_checkout(self):
+        variant = REPO_ROOT.parent / REPO_ROOT.name.swapcase()
+        if str(variant) == str(REPO_ROOT) or not variant.exists() or not os.path.samefile(variant, REPO_ROOT):
+            self.skipTest("no case-variant spelling resolves to this checkout (case-sensitive filesystem)")
+        self.assertTrue(lint.is_artifice_checkout(str(variant)))
+
+    def test_artifice_prompt_budget_counts_every_canonical_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = [root / "agents" / r / "agent.md" for r in ("a", "b", "c")]
+            paths += [root / "skills" / s / "SKILL.md" for s in ("d", "e", "f", "third-dispatch")]
+            for path in paths:
+                path.parent.mkdir(parents=True)
+                path.write_text("word " * 536, encoding="utf-8")
+            # Six files hold 3,216 words, so only the seventh can tip the 3,750 aggregate cap.
+            for words, expected in ((534, 0), (535, 1)):
+                paths[-1].write_text("word " * words, encoding="utf-8")
+                with self.subTest(words=words), redirect_stdout(io.StringIO()):
+                    self.assertEqual(lint.check_artifice_prompts(tmp), expected)
+
+    def test_artifice_prompt_home_paths_and_root_fallback(self):
+        cases = (
+            ("Clone into /Users/alice/repo.", 1),
+            ("Clone into /home/alice/repo.", 1),
+            ("Clone into `/Users/...` or `/home/<user>/repo`.", 0),
+            ('```bash\npython3 "$ARTIFICE_ROOT/scripts/x.py"\n```', 1),
+            ('Run `"${ARTIFICE_ROOT}/scripts/x.py"`.', 1),
+            ('Run `"$ARTIFICE_ROOT"/scripts/x.py`.', 1),
+            ('Run `"${ARTIFICE_ROOT:-/opt/artifice}/scripts/x.py"`.', 1),
+            ('Run `"${ARTIFICE_ROOT:-$HOME/Repos/artifice}/scripts/x.py"`.', 0),
+            ('Run `"${ARTIFICE_ROOT:-$HOME/Repos/artifice}/scripts/x.py"`, then `"$ARTIFICE_ROOT/scripts/y.py"`.', 1),
+            ("See [x](../../scripts/x.py) under ARTIFICE_ROOT/scripts/.", 0),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            skill = Path(tmp) / "skills/demo/SKILL.md"
+            skill.parent.mkdir(parents=True)
+            for text, expected in cases:
+                skill.write_text(text + "\n", encoding="utf-8")
+                with self.subTest(text=text), redirect_stdout(io.StringIO()):
+                    self.assertEqual(lint.check_artifice_prompts(tmp), expected)
+
+    def test_artifice_prompt_gate_runs_only_on_its_checkout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tooling, consumer = root / "tooling checkout", root / "consumer project"
+            (tooling / "scripts").mkdir(parents=True)
+            shutil.copyfile(REPO_ROOT / "scripts/lint.py", tooling / "scripts/lint.py")
+            policy = tooling / "rules/global-agents.md"
+            policy.parent.mkdir()
+            policy.write_text("# Shared rules\n\nFixture policy.\n", encoding="utf-8")
+            # Five in-budget skills breach the aggregate cap, leak a home path and omit the fallback.
+            body = 'Run `"$ARTIFICE_ROOT/scripts/x.py"` from /Users/alice/repo.\n\n' + "word " * 800 + "\n"
+            for checkout in (tooling, consumer):
+                for name in ("a", "b", "c", "d", "e"):
+                    skill = checkout / "skills" / name / "SKILL.md"
+                    skill.parent.mkdir(parents=True)
+                    skill.write_text(f"---\nname: {name}\ndescription: Fixture\n---\n\n{body}", encoding="utf-8")
+            alias = root / "tooling alias"
+            alias.symlink_to(tooling)
+            env = {"PATH": os.environ["PATH"], "HOME": tmp, "PYTHONDONTWRITEBYTECODE": "1"}
+            labels = ("Canonical prompt budget exceeded", "Home path leakage", "ARTIFICE_ROOT fallback missing")
+
+            def run(script, target):
+                return subprocess.run(
+                    [sys.executable, str(script), str(target)], env=env, text=True, capture_output=True,
+                )
+
+            result = run(REPO_ROOT / "scripts/lint.py", consumer)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn(f"Skipped (target is not the checkout containing this lint.py: {REPO_ROOT}).", result.stdout)
+            for label in labels:
+                self.assertNotIn(label, result.stdout)
+            for target in (tooling, alias):
+                with self.subTest(target=target.name):
+                    result = run(tooling / "scripts/lint.py", target)
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    for label in labels:
+                        self.assertIn(label, result.stdout)
+
+            for name in ("a", "b", "c", "d", "e"):
+                (tooling / "skills" / name / "SKILL.md").write_text(
+                    f"---\nname: {name}\ndescription: Fixture\n---\n\nFine.\n", encoding="utf-8",
+                )
+            broken = tooling / "skills/a/SKILL.md"
+            broken.write_bytes(b"---\nname: a\ndescription: Fixture\n---\n\n\xff\xfe\n")
+            # Root ignores mode bits, so only non-root runs can exercise an unreadable file.
+            for mode in (0o644, 0) if os.geteuid() else (0o644,):
+                broken.chmod(mode)
+                try:
+                    with self.subTest(mode=oct(mode)):
+                        result = run(tooling / "scripts/lint.py", tooling)
+                        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                        self.assertNotIn("Traceback", result.stderr)
+                        self.assertEqual(result.stdout.count("read error"), 1, result.stdout)
+                        self.assertIn("Canonical prompt audit unverified", result.stdout)
+                        self.assertNotIn("within the aggregate budget", result.stdout)
+                        if mode:  # Gates 1-2 decode leniently, so only the canonical read counts.
+                            self.assertIn("FAILED WITH 1 ERROR(S)", result.stdout)
+                finally:
+                    broken.chmod(0o644)
 
     def test_adapter_diet_and_bash_validation(self):
         with redirect_stdout(io.StringIO()):

@@ -64,7 +64,7 @@ Follow active Git permissions and [shared provenance](../../rules/global-agents.
 Keep authorised phase commits atomic and conventional. Before each commit, prepare its message and run:
 
 ```bash
-python3 "$ARTIFICE_ROOT/scripts/validate_provenance.py" --message-file /path/to/prepared-message.txt
+python3 "${ARTIFICE_ROOT:-$HOME/Repos/artifice}/scripts/validate_provenance.py" --message-file /path/to/prepared-message.txt
 ```
 
 A failed check blocks the commit; validation checks structure, not identity or permission. Audit only selected history. On design-backed work, record Stage 9 or human sign-off in a `Design-Review:` trailer or early PR description.

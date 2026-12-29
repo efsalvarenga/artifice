@@ -9,7 +9,9 @@ description: >-
 
 # third-dispatch
 
-Offload bounded workloads to Mistral Vibe (`vibe 3.1.2+`) via `"$ARTIFICE_ROOT/scripts/third-dispatch"` using Antigravity's `run_command` (`BypassSandbox: true`, `WaitMsBeforeAsync: 5000`, `NotificationTimeoutSeconds`); re-wait on wakeup until exit.
+Offload bounded workloads to Mistral Vibe (`vibe 3.1.2+`) via `"${ARTIFICE_ROOT:-$HOME/Repos/artifice}/scripts/third-dispatch"` using Antigravity's `run_command` (`BypassSandbox: true`, `WaitMsBeforeAsync: 5000`, `NotificationTimeoutSeconds`); re-wait on wakeup until exit.
+
+Only Antigravity (`agy`) executes this skill. Copilot discovers it because `install_copilot.sh` mounts `skills/` wholesale; on Copilot or any other host, report that `third-dispatch` is `agy`-only and do not dispatch.
 
 From this file's physical directory, apply the [canonical resource policy](../../rules/global-agents.md#canonical-resources); then resolve links from `ARTIFICE_ROOT/skills/third-dispatch/`.
 
