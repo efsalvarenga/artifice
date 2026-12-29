@@ -596,6 +596,10 @@ class LintAndContractTests(unittest.TestCase):
                     for label in labels:
                         self.assertIn(label, result.stdout)
 
+            for name in ("a", "b", "c", "d", "e"):
+                (tooling / "skills" / name / "SKILL.md").write_text(
+                    f"---\nname: {name}\ndescription: Fixture\n---\n\nFine.\n", encoding="utf-8",
+                )
             broken = tooling / "skills/a/SKILL.md"
             broken.write_bytes(b"---\nname: a\ndescription: Fixture\n---\n\n\xff\xfe\n")
             # Root ignores mode bits, so only non-root runs can exercise an unreadable file.
@@ -605,8 +609,12 @@ class LintAndContractTests(unittest.TestCase):
                     with self.subTest(mode=oct(mode)):
                         result = run(tooling / "scripts/lint.py", tooling)
                         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                        self.assertIn("Canonical prompt read error", result.stdout)
                         self.assertNotIn("Traceback", result.stderr)
+                        self.assertEqual(result.stdout.count("read error"), 1, result.stdout)
+                        self.assertIn("budget unverified", result.stdout)
+                        self.assertNotIn("within the aggregate budget", result.stdout)
+                        if mode:  # Gates 1-2 decode leniently, so only the canonical read counts.
+                            self.assertIn("FAILED WITH 1 ERROR(S)", result.stdout)
                 finally:
                     broken.chmod(0o644)
 
