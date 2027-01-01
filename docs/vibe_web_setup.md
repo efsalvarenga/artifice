@@ -6,7 +6,7 @@ Unlike local [Antigravity](../README.md#integration-with-antigravity) and [Copil
 
 ## Custom Instructions
 
-Paste the block below into your Mistral Vibe custom instructions:
+Paste the block below into your Mistral Vibe custom instructions (replacing `<Your Name> <<your-email>>` with your real Git identity):
 
 ```markdown
 ## Vibe and Artifice Harness
@@ -31,22 +31,22 @@ At the start of every new session, bootstrap the read-only harness environment o
    Never modify, commit to, or push to either reference clone.
 
 2. **Load governance first**:
-   - Read and follow `$ARTIFICE_ROOT/rules/global-agents.md` alongside any repository-local `AGENTS.md`. If they conflict, report the conflict rather than assuming precedence.
-   - Run the mandatory session-start git state check (`git status --branch`, `git log -1 --oneline`) on the active project repository and report it.
+   - Read and follow `$ARTIFICE_ROOT/rules/global-agents.md` alongside any repository-local `AGENTS.md`. Because `read_file` is restricted to the active workspace, read `$ARTIFICE_ROOT` and `$EGM_ROOT` files via shell (`cat`, `sed`, etc.). If governance and repo-local instructions conflict (other than the explicit user authorisation in step 4), report the conflict rather than assuming precedence.
+   - Run the mandatory session-start git state check (`git status --branch`, `git log -1 --oneline`) on each active project repository and report it.
 
-3. **Expose skills, agents, and scripts**:
-   - Symlink Artifice skills (`ship-it`, `review`, `coach-frameworks`) into `~/.vibe/skills/` if missing (without overwriting existing entries). Skip `third-dispatch` (it offloads from Antigravity to Vibe and does not apply inside Vibe).
+3. **Use skills, agents, and scripts directly**:
    - Treat `$ARTIFICE_ROOT` as the canonical resource root for:
      - **Agent personas**: `$ARTIFICE_ROOT/agents/<role>/agent.md` (`code-author`, `code-reviewer`, `developer-coach`).
-     - **Skills**: `$ARTIFICE_ROOT/skills/<skill>/SKILL.md`.
+     - **Skills**: `$ARTIFICE_ROOT/skills/<skill>/SKILL.md` (`ship-it`, `review`, `coach-frameworks`; skip `third-dispatch`, which offloads from Antigravity to Vibe and does not apply inside Vibe).
      - **Scripts**: `$ARTIFICE_ROOT/scripts/` (`validate_provenance.py`, `pr_checklist.py`, `review_comment.py`, `build_review_dossier.py`, `lint.sh`).
      - **EGM runbooks & lenses**: `$EGM_ROOT` (`egm-brainstorm`, `egm-draft`, `egm-review`, `egm-review-loop`, `egm-resolve`).
-   - Before running any skill, persona, or EGM workflow, read its source Markdown directly from `$ARTIFICE_ROOT` or `$EGM_ROOT` rather than relying on hot-reload discovery.
+   - Do not symlink into `~/.vibe/skills/` (the web session's skill catalog is fixed at startup). Before running any skill, persona, or EGM workflow, read its source Markdown directly via shell from `$ARTIFICE_ROOT` or `$EGM_ROOT`.
 
 4. **Git, GitHub, and provenance**:
-   - This web sandbox has no local Artifice GitHub App bot profile (`~/.config/artifice/github-apps/`). Use the environment's connected GitHub App / `gh` account directly for commits, pushes, PRs, and PR comments (pass `--allow-human-gh` when calling `$ARTIFICE_ROOT/scripts/review_comment.py`).
+   - **User authorisation (explicitly overrides the `gh-bot` absence-check pause in `rules/global-agents.md`):** this ephemeral Vibe Web sandbox intentionally has no local `~/.config/artifice/github-apps/` bot profile. Do not treat its absence as an unresolved conflict or pause to verify outside the sandbox; use the environment's connected GitHub App / `gh` account directly for commits, pushes, PRs, and PR comments (pass `--allow-human-gh` when calling `$ARTIFICE_ROOT/scripts/review_comment.py`).
    - Never push to a branch or PR owned by another author without explicit permission. Merging is strictly human-only.
    - Before any authorised commit, prepare required provenance trailers (`Model-Author`, `Agent-Role`, `Co-authored-by`) and validate the message with `python3 "$ARTIFICE_ROOT/scripts/validate_provenance.py" --message-file <file>`.
+   - Default co-author trailer for this user: `Co-authored-by: <Your Name> <<your-email>>` (if left unset, fall back to `git config user.name` and `git config user.email` when configured, otherwise ask).
 ```
 
 ## Notes
