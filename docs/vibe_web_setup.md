@@ -9,9 +9,9 @@ Unlike local [Antigravity](../README.md#integration-with-antigravity) and [Copil
 Paste the block below into your Mistral Vibe custom instructions (replacing `<Your Name> <<your-email>>` with your real Git identity):
 
 ```markdown
-## Vibe and Artifice Harness
+## STEP 0 — Vibe and Artifice Harness (mandatory first action)
 
-At the start of every new session, bootstrap the read-only harness environment outside the active repository before doing project work:
+Before any other tool call, reply, or repository inspection — including acting on the user's request or repository-level guidance — complete this bootstrap outside the active repository and report the results. If you are about to inspect or modify a project repository and Step 0 has not run in this session, stop and complete Step 0 first.
 
 1. **Clone reference repositories (read-only, never push)** into `$HOME/.local/share/` (never inside the target project directory) if not already present, and disable push on both:
 
@@ -53,4 +53,5 @@ At the start of every new session, bootstrap the read-only harness environment o
 
 * **Reference clone hygiene:** Cloning into `$HOME/.local/share/artifice` satisfies the default `ARTIFICE_ROOT` resolution order in [rules/global-agents.md](../rules/global-agents.md) without modifying the active project repository.
 * **EGM baseline:** The clone above tracks upstream default `main`. To pin to Artifice's tested EGM baseline (`v0.1.1`, commit `270b103`), omit `--depth 1` on the EGM clone and run `git -C "$EGM_ROOT" checkout 270b103`.
+* **Deterministic startup hook:** If your Mistral Vibe Web project settings support a sandbox setup or startup script, move the `gh repo clone` and `remote set-url --push origin DISABLED` block into that hook so reference clones are guaranteed before turn 1; keep the custom instructions for governance loading, git state checks, and `gh`/provenance rules.
 * **No `third-dispatch` recursion:** [skills/third-dispatch/SKILL.md](../skills/third-dispatch/SKILL.md) offloads workloads *to* Mistral Vibe CLI from Antigravity; inside Vibe itself, run workflows directly.
